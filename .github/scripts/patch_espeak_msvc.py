@@ -37,11 +37,29 @@ def main() -> None:
         [
             (
                 "#if __has_include_next(<endian.h>)",
-                "#if defined(__has_include_next) && __has_include_next(<endian.h>)",
+                """#if defined(_MSC_VER)
+#	define COMPAT_HAS_ENDIAN_H 0
+#else
+#	if defined(__has_include_next) && __has_include_next(<endian.h>)
+#		define COMPAT_HAS_ENDIAN_H 1
+#	else
+#		define COMPAT_HAS_ENDIAN_H 0
+#	endif
+#endif
+#if defined(_MSC_VER)
+#	define COMPAT_HAS_SYS_ENDIAN_H 0
+#else
+#	if __has_include(<sys/endian.h>)
+#		define COMPAT_HAS_SYS_ENDIAN_H 1
+#	else
+#		define COMPAT_HAS_SYS_ENDIAN_H 0
+#	endif
+#endif
+#if COMPAT_HAS_ENDIAN_H""",
             ),
             (
                 "#elif __has_include(<sys/endian.h>)",
-                "#elif defined(__has_include) && __has_include(<sys/endian.h>)",
+                "#elif COMPAT_HAS_SYS_ENDIAN_H",
             ),
             (
                 "#elif defined(_WIN16) || defined(_WIN32) || defined(_WIN64)",
@@ -73,7 +91,16 @@ def main() -> None:
         [
             (
                 "#if __has_include_next(<unistd.h>)",
-                "#if defined(__has_include_next) && __has_include_next(<unistd.h>)",
+                """#if defined(__has_include_next)
+#	if __has_include_next(<unistd.h>)
+#		define COMPAT_HAS_UNISTD_H 1
+#	else
+#		define COMPAT_HAS_UNISTD_H 0
+#	endif
+#else
+#	define COMPAT_HAS_UNISTD_H 0
+#endif
+#if COMPAT_HAS_UNISTD_H""",
             ),
         ],
     )
@@ -83,7 +110,16 @@ def main() -> None:
         [
             (
                 "#if __has_include_next(<getopt.h>)",
-                "#if defined(__has_include_next) && __has_include_next(<getopt.h>)",
+                """#if defined(__has_include_next)
+#	if __has_include_next(<getopt.h>)
+#		define COMPAT_HAS_GETOPT_H 1
+#	else
+#		define COMPAT_HAS_GETOPT_H 0
+#	endif
+#else
+#	define COMPAT_HAS_GETOPT_H 0
+#endif
+#if COMPAT_HAS_GETOPT_H""",
             ),
         ],
     )

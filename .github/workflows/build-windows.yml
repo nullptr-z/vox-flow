@@ -37,6 +37,8 @@ jobs:
         run: |
           cargo fetch --locked
           python ../../.github/scripts/patch_espeak_msvc.py
+          # Drop any cached build-script copy so the patched source is used
+          Remove-Item -Recurse -Force target/release/build/espeak-rs-sys -ErrorAction SilentlyContinue
 
       - name: Build Tauri app (NSIS installer)
         working-directory: desktop
