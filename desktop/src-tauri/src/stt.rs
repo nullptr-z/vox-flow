@@ -220,6 +220,19 @@ pub fn transcribe_samples(
     transcribe_with_ctx(&ctx, mono, sample_rate, language, duration)
 }
 
+/// Encoder context (in 20ms positions) used for a clip of `duration` seconds.
+///
+/// Whisper always encodes a padded 30s window (1500 positions) regardless of
+/// clip length, so trimming it to the clip length speeds up short clips. The
+/// floor matters: very small contexts (e.g. 192 for a 2s clip) lose so much
+/// context around the speech that recognition collapses to "听不清"-style
+/// output. Keep the 768-position floor used by the upstream dynamic-audio-ctx
+/// proposal, plus a 2.56s safety margin above the clip duration.
+fn audio_ctx_for(duration: f64) -> i32 {
+    let needed = (duration * 50.0).ceil() as i32 + 128;
+    (((needed.clamp(768, 1500) + 31) / 32) * 32).min(1500)
+}
+
 /// Transcribe using an already-loaded model context (avoids reloading the model each call).
 pub fn transcribe_with_ctx(
     ctx: &WhisperContext,
@@ -257,12 +270,7 @@ pub fn transcribe_with_ctx(
         .unwrap_or(4);
     let threads = (logical / 2).clamp(2, 8);
     params.set_n_threads(threads);
-    // By default whisper encodes a padded 30s window (1500 positions) no matter
-    // how short the clip is. 1500 positions = 30s, i.e. 50 positions per second,
-    // so trim the encoder to the clip length plus a 1.28s safety margin. This
-    // is the same knob as whisper.cpp's `--audio-context/-ac` flag.
-    let needed = (duration * 50.0).ceil() as i32 + 64;
-    let audio_ctx = (((needed.clamp(64, 1500) + 31) / 32) * 32).min(1500);
+    let audio_ctx = audio_ctx_for(duration);
     params.set_audio_ctx(audio_ctx);
     if is_zh {
         params.set_initial_prompt(ZH_INITIAL_PROMPT);
@@ -331,6 +339,19 @@ mod tests {
             root.join("models/whisper-cpp/ggml-medium-q5_0.bin"),
             root.join("samples"),
         )
+    }
+
+    #[test]
+    fn audio_ctx_has_safe_floor_and_ceiling() {
+        // Short push-to-talk clips must not shrink below the safe floor.
+        assert_eq!(audio_ctx_for(0.5), 768);
+        assert_eq!(audio_ctx_for(2.0), 768);
+        assert_eq!(audio_ctx_for(10.0), 768);
+        // Longer clips grow with duration, rounded up to a multiple of 32.
+        assert_eq!(audio_ctx_for(15.0), 896);
+        // Never exceed the model's 1500-position encoder context.
+        assert_eq!(audio_ctx_for(30.0), 1500);
+        assert_eq!(audio_ctx_for(120.0), 1500);
     }
 
     #[test]
