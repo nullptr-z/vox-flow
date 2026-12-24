@@ -1,6 +1,6 @@
 [package]
 name = "vox-flow-desktop"
-version = "0.1.8"
+version = "0.1.9"
 description = "Vox Flow desktop UI"
 edition = "2021"
 rust-version = "1.88"
