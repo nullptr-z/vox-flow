@@ -40,5 +40,7 @@ libc = "0.2"
 # OpenMP: ggml's built-in threadpool busy-spins without `_mm_pause()` on MSVC
 # (the `__x86_64__` guard doesn't match `_M_X64`), which makes multi-threaded
 # inference pathologically slow on Windows.
-whisper-rs = { version = "0.16", features = ["openmp"] }
+# Vulkan: AMD/Intel/NVIDIA GPUs on Windows can accelerate whisper.cpp; falls
+# back to CPU automatically when no Vulkan device is available.
+whisper-rs = { version = "0.16", features = ["openmp", "vulkan"] }
 wasapi = "0.28"
