@@ -44,17 +44,28 @@ jobs:
           # AVX2 baseline instead of the runner's native AVX-512.
           Remove-Item -Recurse -Force target/release/build/whisper-rs-sys* -ErrorAction SilentlyContinue
 
-      - name: Locate Vulkan SDK
+      - name: Locate or install Vulkan SDK
         shell: pwsh
         run: |
-          $sdk = $env:VULKAN_SDK
-          if (-not $sdk -or -not (Test-Path $sdk)) {
-            $sdk = Get-ChildItem "C:\VulkanSDK" -Directory -ErrorAction SilentlyContinue |
-              Sort-Object Name -Descending | Select-Object -First 1 |
-              ForEach-Object { $_.FullName }
+          function Find-VulkanSdk {
+            if ($env:VULKAN_SDK -and (Test-Path (Join-Path $env:VULKAN_SDK "Lib"))) {
+              return $env:VULKAN_SDK
+            }
+            $dir = Get-ChildItem "C:\VulkanSDK" -Directory -ErrorAction SilentlyContinue |
+              Sort-Object Name -Descending | Select-Object -First 1
+            if ($dir -and (Test-Path (Join-Path $dir.FullName "Lib"))) {
+              return $dir.FullName
+            }
+            return $null
           }
-          if (-not $sdk -or -not (Test-Path (Join-Path $sdk "Lib"))) {
-            throw "Vulkan SDK not found (expected C:\VulkanSDK\<version> with Lib\vulkan-1.lib)"
+          $sdk = Find-VulkanSdk
+          if (-not $sdk) {
+            Write-Host "Vulkan SDK not found; installing via Chocolatey..."
+            choco install vulkan-sdk -y --no-progress
+            $sdk = Find-VulkanSdk
+          }
+          if (-not $sdk) {
+            throw "Vulkan SDK not found after install (expected C:\VulkanSDK\<version> with Lib\vulkan-1.lib)"
           }
           "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Using VULKAN_SDK=$sdk"
