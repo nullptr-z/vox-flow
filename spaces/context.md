@@ -145,3 +145,29 @@
   - `clone.rs`：VoiceProfile 增加 `spectrum`（参考音频 4 频段能量占比，serde default 兼容旧档案）；`finish_output` 按目标频谱用 4 段 peaking EQ 补偿（-6~+9 dB）并按 RMS 0.13 归一化（峰值 ≤0.95）
   - 旧音色档案没有 spectrum，需重新录入一次才启用频谱补偿
 - 待办/可选：当前基础音色仍是系统 TTS，根本自然度受限于 OpenVoice 音色转换；要彻底去电音需换真正的神经零样本 TTS/克隆模型（CosyVoice2-0.5B / Qwen3-TTS-0.6B / sherpa-onnx ZipVoice 等）
+
+## 2026-12-25 Windows 按住说话性能与崩溃排查（进行中）
+
+现象（Windows 9800X3D 16 线程 + RX 7900 XT）：
+- v0.1.3 按住说话 CPU 60%+ 且软件崩溃
+- 之后版本不崩了，但 2s 音频转写固定 ~92–95s（与音频时长无关）
+
+诊断与改动（v0.1.4 → v0.1.10，均已提交推送、标签触发 CI）：
+- `src/diag.rs`：日志写 `%APPDATA%\com.voxflow.desktop\voxflow.log`（panic hook + 录音/加载/转写/结果 token 数），靠用户贴日志排查
+- v0.1.4：BeamSearch(5) → Greedy(best_of=1)；线程 clamp 2..4；CI 构建 whisper.cpp 固定 AVX2 基线（env `GGML_NATIVE=OFF GGML_AVX2=ON GGML_AVX512* = OFF`，且每次删 `target/.../build/whisper-rs-sys*` 强制重建）。崩溃消失
+- v0.1.5：日志打印 whisper 版本 + `print_system_info()` + 模型加载耗时。实测 `AVX2=1 FMA=1 F16C=1 BMI2=1`，model load 0.56s，95s 全在 `state.full()`，`segments=1 tokens=8 chars=8` → 输出正常，瓶颈在 encoder（whisper 固定编码 30s 窗口，与音频长度无关）
+- v0.1.6：Windows whisper-rs 启用 `openmp` feature（ggml 非 OpenMP 线程池在 MSVC 下 `ggml_thread_cpu_relax()` 因 `__x86_64__` 不匹配 `_M_X64` 为空实现，自旋争用）；实测 `OPENMP=1` 但仍 92s，非主因
+- v0.1.7：`stt.rs` 按音频时长裁剪 `audio_ctx`（`((ceil(duration*50)+64)` clamp 64..1500，向上取 32 倍数，等同 whisper.cpp `--audio-context`）；线程改为 `(logical/2).clamp(2,8)`（8 线程）
+- v0.1.8：Windows whisper-rs 启用 `vulkan` feature（RX 7900 XT 走 Vulkan，无 GPU 自动回退 CPU）。CI 失败：runner 无 Vulkan SDK
+- v0.1.9：CI 增加 Chocolatey 安装 `vulkan-sdk`（已成功定位 SDK）；构建 whisper-rs-sys 失败：伪造 `vulkan-shaders-gen` ExternalProject 的 `try_compile` 报 `cl.exe fatal error C1083: Cannot open compiler generated file: ''` → 诊断为 260 字符 MAX_PATH（嵌套构建目录路径过长）
+- v0.1.10（当前 HEAD，`26c4a1c`）：CI job 级 `CARGO_TARGET_DIR: D:\t` 缩短路径，同步更新缓存清理、artifact 上传与 release 上传路径。**CI 构建状态：进行中（2026-12-24T18:51Z 开始），未验证**
+
+其他改动（v0.1.3 之后的 UI）：
+- 主界面新增可见「发送」按钮（强制输出到所选麦克风设备），底部新增 `#outputInfo` 显示输出麦克风名；发送 = 强制输出到所选设备，朗读 = 受「输出到麦克风」开关控制
+- CI workflow 已改为只在 `v*` 标签和 `workflow_dispatch` 触发（推送 main 不再跑）
+
+待验证/下一步：
+1. 等 v0.1.10 CI 结果；若仍失败看 Build 步骤末尾 MSVC/CMake 报错（路径长度可能仍逼近 260，或 Vulkan 编译/sdk 版本问题）
+2. 安装成功后看日志 `whisper ... | ... OPENMP = 1 ...` 是否出现 `GPU` 相关项，以及 `transcribe start ... threads=8/16 audio_ctx=...` 的 `transcribe done` 耗时
+3. 若 Vulkan 选中了 9800X3D 核显（`gpu_device` 默认 0）需考虑设备选择；若 Vulkan 路线不稳定可退回纯 CPU 的 v0.1.7 方案，或提供 small/base 模型降低计算量
+4. 本机是 Linux 开发机：不下载模型、不跑构建，一切靠 GitHub Actions（Windows）+ 用户机器实测日志
