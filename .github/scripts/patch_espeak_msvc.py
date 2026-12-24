@@ -19,14 +19,32 @@ def find_crate() -> Path:
     return matches[0]
 
 
-def patch(path: Path, replacements: list[tuple[str, str]]) -> None:
+def patch(path: Path, replacements: list[tuple[str | tuple[str, ...], str]]) -> None:
+    """Apply replacements idempotently.
+
+    CI caches the cargo registry, so a header may already be patched by a
+    previous run (possibly by an older version of this script). Each `old` may
+    be a tuple of accepted pre-patch spellings; if `new` is already present the
+    replacement is skipped.
+    """
     text = path.read_text(encoding="utf-8")
+    changed = False
     for old, new in replacements:
-        if old not in text:
+        if new in text:
+            continue
+        candidates = old if isinstance(old, tuple) else (old,)
+        for candidate in candidates:
+            if candidate in text:
+                text = text.replace(candidate, new, 1)
+                changed = True
+                break
+        else:
             sys.exit(f"pattern not found in {path}: {old!r}")
-        text = text.replace(old, new, 1)
-    path.write_text(text, encoding="utf-8")
-    print(f"patched {path}")
+    if changed:
+        path.write_text(text, encoding="utf-8")
+        print(f"patched {path}")
+    else:
+        print(f"already patched {path}")
 
 
 def main() -> None:
@@ -36,7 +54,10 @@ def main() -> None:
         compat / "endian.h",
         [
             (
-                "#if __has_include_next(<endian.h>)",
+                (
+                    "#if __has_include_next(<endian.h>)",
+                    "#if defined(__has_include_next) && __has_include_next(<endian.h>)",
+                ),
                 """#if defined(_MSC_VER)
 #	define COMPAT_HAS_ENDIAN_H 0
 #else
@@ -58,7 +79,10 @@ def main() -> None:
 #if COMPAT_HAS_ENDIAN_H""",
             ),
             (
-                "#elif __has_include(<sys/endian.h>)",
+                (
+                    "#elif __has_include(<sys/endian.h>)",
+                    "#elif defined(__has_include) && __has_include(<sys/endian.h>)",
+                ),
                 "#elif COMPAT_HAS_SYS_ENDIAN_H",
             ),
             (
@@ -90,7 +114,10 @@ def main() -> None:
         compat / "unistd.h",
         [
             (
-                "#if __has_include_next(<unistd.h>)",
+                (
+                    "#if __has_include_next(<unistd.h>)",
+                    "#if defined(__has_include_next) && __has_include_next(<unistd.h>)",
+                ),
                 """#if defined(__has_include_next)
 #	if __has_include_next(<unistd.h>)
 #		define COMPAT_HAS_UNISTD_H 1
@@ -109,7 +136,10 @@ def main() -> None:
         compat / "getopt.h",
         [
             (
-                "#if __has_include_next(<getopt.h>)",
+                (
+                    "#if __has_include_next(<getopt.h>)",
+                    "#if defined(__has_include_next) && __has_include_next(<getopt.h>)",
+                ),
                 """#if defined(__has_include_next)
 #	if __has_include_next(<getopt.h>)
 #		define COMPAT_HAS_GETOPT_H 1
