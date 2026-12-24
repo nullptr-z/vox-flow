@@ -37,5 +37,8 @@ objc2-core-foundation = "0.3"
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-whisper-rs = "0.16"
+# OpenMP: ggml's built-in threadpool busy-spins without `_mm_pause()` on MSVC
+# (the `__x86_64__` guard doesn't match `_M_X64`), which makes multi-threaded
+# inference pathologically slow on Windows.
+whisper-rs = { version = "0.16", features = ["openmp"] }
 wasapi = "0.28"

@@ -277,7 +277,9 @@ pub fn transcribe_with_ctx(
     ));
 
     let mut segments = Vec::new();
+    let mut total_tokens = 0i32;
     for seg in state.as_iter() {
+        total_tokens += seg.n_tokens();
         let raw = seg
             .to_str_lossy()
             .map_err(|e| format!("读取转写结果失败: {e}"))?
@@ -295,6 +297,12 @@ pub fn transcribe_with_ctx(
     }
 
     let text = join_segments(&segments);
+    crate::diag::log(&format!(
+        "transcribe result: segments={} tokens={} chars={}",
+        segments.len(),
+        total_tokens,
+        text.chars().count()
+    ));
     Ok(Transcription {
         text,
         language: language.to_string(),
