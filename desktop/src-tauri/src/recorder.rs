@@ -38,6 +38,10 @@ pub fn start() -> Result<Recording, String> {
         let channels = supported.channels() as usize;
         let format = supported.sample_format();
         let config: StreamConfig = supported.into();
+        crate::diag::log(&format!(
+            "record start: rate={sample_rate} channels={channels} format={format:?} buffer={:?}",
+            config.buffer_size
+        ));
         let buffer: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));
         let err_fn = |err: cpal::Error| eprintln!("录音流错误: {err}");
 
@@ -66,6 +70,11 @@ pub fn start() -> Result<Recording, String> {
         } else {
             raw
         };
+        crate::diag::log(&format!(
+            "record stop: samples={} duration={:.2}s",
+            mono.len(),
+            mono.len() as f32 / sample_rate as f32
+        ));
         Ok((mono, sample_rate))
     });
 

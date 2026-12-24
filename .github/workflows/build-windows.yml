@@ -42,6 +42,9 @@ jobs:
           python ../../.github/scripts/patch_espeak_msvc.py
           # Drop any cached build-script copy so the patched source is used
           Remove-Item -Recurse -Force target/release/build/espeak-rs-sys -ErrorAction SilentlyContinue
+          # Drop cached whisper.cpp CMake build so it is rebuilt with the pinned
+          # AVX2 baseline instead of the runner's native AVX-512.
+          Remove-Item -Recurse -Force target/release/build/whisper-rs-sys* -ErrorAction SilentlyContinue
 
       - name: Build Tauri app (NSIS installer)
         working-directory: desktop
@@ -49,6 +52,15 @@ jobs:
           # espeak-rs-sys and whisper-rs-sys run bindgen; LLVM ships on windows-latest.
           # (whisper-rs-sys's prebuilt bindings are Linux-only, so generate them here.)
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+          # Pin whisper.cpp/ggml to a portable x86-64-v3 (AVX2) baseline instead of
+          # probing the runner's CPU: native AVX-512 builds crash with
+          # STATUS_ILLEGAL_INSTRUCTION on machines without those instructions.
+          GGML_NATIVE: OFF
+          GGML_AVX2: ON
+          GGML_AVX512: OFF
+          GGML_AVX512_VBMI: OFF
+          GGML_AVX512_VNNI: OFF
+          GGML_AVX512_BF16: OFF
         run: npx tauri build --bundles nsis
 
       - name: Upload installer

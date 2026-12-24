@@ -6,6 +6,7 @@ mod capture;
 mod clone;
 mod continuous;
 mod corpus;
+mod diag;
 mod model_cmds;
 mod models;
 mod onnx;
@@ -69,6 +70,9 @@ fn main() {
         .manage(AppState::default())
         .setup(|app| {
             let handle = app.handle().clone();
+            if let Ok(dir) = handle.path().app_config_dir() {
+                diag::init(dir.join("voxflow.log"));
+            }
             piper::configure_espeak_data(&handle);
             let loaded = settings::load(&handle);
             {

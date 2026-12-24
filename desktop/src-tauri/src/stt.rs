@@ -229,27 +229,40 @@ pub fn transcribe_with_ctx(
 
     let is_zh = language.split(['-', '_']).next().unwrap_or("") == "zh";
 
-    let mut params = FullParams::new(SamplingStrategy::BeamSearch {
-        beam_size: 5,
-        patience: -1.0,
-    });
+    // Greedy decoding costs a fraction of beam search (5 beams decode the
+    // window five times) and keeps push-to-talk responsive on CPU-only hosts.
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(Some(language));
     params.set_translate(false);
     params.set_print_special(false);
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
+    // Cap at 4 threads: 8 threads on a 16-thread CPU saturates half the machine
+    // for the whole transcription, which users perceive as the app hogging CPU.
     let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() as i32).clamp(2, 8))
+        .map(|n| (n.get() as i32).clamp(2, 4))
         .unwrap_or(4);
     params.set_n_threads(threads);
     if is_zh {
         params.set_initial_prompt(ZH_INITIAL_PROMPT);
     }
 
+    crate::diag::log(&format!(
+        "transcribe start: lang={language} duration={duration:.2}s samples={} threads={threads}",
+        samples.len()
+    ));
+    let started = std::time::Instant::now();
     state
         .full(params, samples)
-        .map_err(|e| format!("转写失败: {e}"))?;
+        .map_err(|e| {
+            crate::diag::log(&format!("transcribe failed: {e}"));
+            format!("转写失败: {e}")
+        })?;
+    crate::diag::log(&format!(
+        "transcribe done: {:.2}s",
+        started.elapsed().as_secs_f32()
+    ));
 
     let mut segments = Vec::new();
     for seg in state.as_iter() {
