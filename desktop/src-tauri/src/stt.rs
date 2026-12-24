@@ -189,11 +189,23 @@ pub fn load_context(model_path: &Path) -> Result<WhisperContext, String> {
         return Err(format!("找不到语音模型: {}", model_path.display()));
     }
     silence_whisper_logs();
+    crate::diag::log(&format!(
+        "whisper {} | {}",
+        whisper_rs::get_whisper_version(),
+        whisper_rs::print_system_info()
+    ));
     let model_str = model_path
         .to_str()
         .ok_or("模型路径包含非法字符")?;
-    WhisperContext::new_with_params(model_str, WhisperContextParameters::default())
-        .map_err(|e| format!("加载模型失败: {e}"))
+    let loaded_at = std::time::Instant::now();
+    let ctx = WhisperContext::new_with_params(model_str, WhisperContextParameters::default())
+        .map_err(|e| format!("加载模型失败: {e}"))?;
+    crate::diag::log(&format!(
+        "model loaded: {:.2}s {}",
+        loaded_at.elapsed().as_secs_f32(),
+        model_path.display()
+    ));
+    Ok(ctx)
 }
 
 /// Transcribe mono f32 samples recorded at `sample_rate` Hz.
