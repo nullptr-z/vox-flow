@@ -39,11 +39,14 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      - name: Patch espeak-ng headers for MSVC
+      - name: Patch vendored sources for MSVC and glslc
         working-directory: desktop/src-tauri
         run: |
           cargo fetch --locked
           python ../../.github/scripts/patch_espeak_msvc.py
+          # Newer glslc rejects the duplicate RoundingModeRTE execution mode
+          # emitted when rte.glsl is included twice (copy_to_quant / rope).
+          python ../../.github/scripts/patch_whisper_shaders.py
           # Drop any cached build-script copy so the patched source is used
           Remove-Item -Recurse -Force "$env:CARGO_TARGET_DIR\release\build\espeak-rs-sys" -ErrorAction SilentlyContinue
           # Drop cached whisper.cpp CMake build so it is rebuilt with the pinned
