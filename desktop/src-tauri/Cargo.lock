@@ -4913,6 +4913,7 @@ dependencies = [
  "character_converter",
  "cpal",
  "espeak-rs",
+ "espeak-rs-sys",
  "libc",
  "objc2",
  "objc2-core-audio",

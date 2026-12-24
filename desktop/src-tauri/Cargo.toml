@@ -7,6 +7,10 @@ rust-version = "1.88"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# build.rs copies espeak-ng-data from espeak-rs-sys's build output, so that
+# build script must run first. Declaring it as a build dependency guarantees
+# the ordering; matching features avoids building it twice.
+espeak-rs-sys = { version = "0.2.0", features = ["compile-espeak-intonations"] }
 
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
