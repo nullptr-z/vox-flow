@@ -1,0 +1,36 @@
+[package]
+name = "vox-flow-desktop"
+version = "0.1.0"
+description = "Vox Flow desktop UI"
+edition = "2021"
+rust-version = "1.88"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+symphonia = { version = "0.6", features = ["all"] }
+character_converter = "2.1.5"
+cpal = "0.18"
+arboard = "3"
+tauri-plugin-global-shortcut = "2"
+ort = "2.0.0-rc.15"
+realfft = "3.5"
+sha2 = "0.11"
+espeak-rs = "0.2.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-core-audio = { version = "0.3", features = ["objc2-foundation"] }
+objc2-core-audio-types = "0.3"
+objc2-core-foundation = "0.3"
+libc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+whisper-rs = "0.16"

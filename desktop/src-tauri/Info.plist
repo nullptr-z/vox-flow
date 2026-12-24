@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Vox Flow 需要使用麦克风来录音并转写为文字。</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Vox Flow 需要收录系统播放的音频，用于保存微信语音等作为音色克隆语料。</string>
+</dict>
+</plist>

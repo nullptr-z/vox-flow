@@ -1,0 +1,210 @@
+//! Window, tray-adjacent, settings, clipboard and voice-profile commands.
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State,
+};
+
+use crate::audio_cmds::register_shortcuts;
+use crate::settings::Settings;
+use crate::state::{with_clone_engine, AppState};
+use crate::tts::Voice;
+
+#[tauri::command]
+pub fn show_main_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Ask the main window to start/stop recording (used by the floating pill click).
+#[tauri::command]
+pub fn toggle_recording(app: AppHandle) {
+    let _ = app.emit("toggle-recording", ());
+}
+
+pub(crate) fn position_floating(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("floating") else {
+        return;
+    };
+    if let Ok(Some(monitor)) = win.primary_monitor() {
+        let scale = monitor.scale_factor();
+        let size = monitor.size();
+        let pos = monitor.position();
+        let w = (200.0 * scale) as i32;
+        let x = pos.x + size.width as i32 - w - (24.0 * scale) as i32;
+        let y = pos.y + (72.0 * scale) as i32;
+        let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SavedGeometry {
+    size: PhysicalSize<u32>,
+    position: PhysicalPosition<i32>,
+}
+
+static SETTINGS_GEOMETRY: Mutex<Option<SavedGeometry>> = Mutex::new(None);
+
+/// Resize the main window for the full-screen settings view, or restore it.
+#[tauri::command]
+pub fn set_settings_window(app: AppHandle, open: bool) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "找不到主窗口".to_string())?;
+    if open {
+        let mut guard = SETTINGS_GEOMETRY
+            .lock()
+            .map_err(|_| "窗口状态异常".to_string())?;
+        if guard.is_none() {
+            let size = win.inner_size().map_err(|e| e.to_string())?;
+            let position = win.outer_position().map_err(|e| e.to_string())?;
+            *guard = Some(SavedGeometry { size, position });
+        }
+        drop(guard);
+        let _ = win.set_resizable(true);
+        let resized = win
+            .set_size(LogicalSize::new(900.0, 760.0))
+            .map_err(|e| e.to_string());
+        let _ = win.set_resizable(false);
+        let _ = win.center();
+        resized?;
+    } else {
+        let saved = SETTINGS_GEOMETRY
+            .lock()
+            .map_err(|_| "窗口状态异常".to_string())?
+            .take();
+        let Some(saved) = saved else {
+            return Ok(());
+        };
+        let _ = win.set_resizable(true);
+        let size_result = win.set_size(saved.size).map_err(|e| e.to_string());
+        let pos_result = win.set_position(saved.position).map_err(|e| e.to_string());
+        let _ = win.set_resizable(false);
+        size_result?;
+        pos_result?;
+    }
+    Ok(())
+}
+
+/// Open a native file picker for audio files.
+#[tauri::command]
+pub fn pick_audio() -> Option<String> {
+    rfd::FileDialog::new()
+        .add_filter(
+            "音频",
+            &[
+                "wav", "mp3", "m4a", "aiff", "aif", "flac", "ogg", "mp4", "aac",
+            ],
+        )
+        .pick_file()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    state
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .map_err(|_| "设置状态异常".to_string())
+}
+
+#[tauri::command(async)]
+pub fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut settings: Settings,
+) -> Result<Settings, String> {
+    settings.normalize();
+    settings.validate()?;
+    let old = state
+        .settings
+        .lock()
+        .map_err(|_| "设置状态异常".to_string())?
+        .clone();
+
+    if settings.hotkey != old.hotkey || settings.send_hotkey != old.send_hotkey {
+        register_shortcuts(&app, &state, &settings, Some(&old))?;
+    }
+
+    if settings.floating != old.floating {
+        if let Some(win) = app.get_webview_window("floating") {
+            if settings.floating {
+                position_floating(&app);
+                let _ = win.show();
+            } else {
+                let _ = win.hide();
+            }
+        }
+    }
+
+    if let Err(e) = crate::settings::save(&app, &settings) {
+        eprintln!("保存设置失败: {e}");
+    }
+    *state
+        .settings
+        .lock()
+        .map_err(|_| "设置状态异常".to_string())? = settings.clone();
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn get_status(state: State<'_, AppState>) -> String {
+    state
+        .status
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| "idle".to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_output_devices() -> Vec<String> {
+    crate::player::list_output_devices()
+}
+
+/// Copy text to the system clipboard.
+#[tauri::command(async)]
+pub fn copy_to_clipboard(text: String) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("打开剪贴板失败: {e}"))?;
+    clipboard
+        .set_text(text)
+        .map_err(|e| format!("复制到剪贴板失败: {e}"))
+}
+
+#[tauri::command(async)]
+pub fn reveal_output(path: String) {
+    crate::tts::reveal(&path);
+}
+
+#[tauri::command(async)]
+pub fn list_voices() -> Vec<Voice> {
+    crate::tts::list_voices()
+}
+
+/// Enroll a voice once: extract and persist its 256-dim tone-colour embedding.
+#[tauri::command(async)]
+pub fn enroll_voice(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    audio_path: String,
+    name: Option<String>,
+) -> Result<crate::clone::VoiceProfileSummary, String> {
+    with_clone_engine(&app, &state, |engine| {
+        crate::clone::enroll(&app, engine, Path::new(&audio_path), name)
+    })
+}
+
+#[tauri::command(async)]
+pub fn list_clone_voices(app: AppHandle) -> Vec<crate::clone::VoiceProfileSummary> {
+    crate::clone::list_profiles(&app)
+}
+
+#[tauri::command(async)]
+pub fn delete_clone_voice(app: AppHandle, id: String) -> Result<(), String> {
+    crate::clone::delete_profile(&app, &id)
+}

@@ -1,0 +1,223 @@
+//! Model download, Piper TTS model management and corpus capture commands.
+
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use tauri::{AppHandle, Emitter, State};
+
+use crate::state::{
+    invalidate_piper_model_caches, with_clone_engine, ActiveCorpusCapture, AppState,
+    CorpusStateEvent, CorpusStatusPayload,
+};
+
+#[tauri::command]
+pub fn pick_piper_model() -> Option<String> {
+    rfd::FileDialog::new()
+        .add_filter("Piper 模型 (.onnx)", &["onnx"])
+        .pick_file()
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command(async)]
+pub fn list_piper_models(app: AppHandle) -> Vec<crate::piper::PiperModelSummary> {
+    crate::piper::list_models(&app)
+}
+
+#[tauri::command(async)]
+pub fn list_piper_presets(app: AppHandle) -> Vec<crate::piper::PiperPresetInfo> {
+    crate::piper::list_presets(&app)
+}
+
+#[tauri::command(async)]
+pub fn install_piper_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<crate::piper::PiperModelSummary, String> {
+    let summary = crate::piper::install_model_file(&app, Path::new(&path))?;
+    invalidate_piper_model_caches(&state);
+    Ok(summary)
+}
+
+#[tauri::command(async)]
+pub fn download_piper_preset(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    preset_id: String,
+) -> Result<crate::piper::PiperModelSummary, String> {
+    let summary = crate::piper::download_preset(&app, &preset_id)?;
+    invalidate_piper_model_caches(&state);
+    Ok(summary)
+}
+
+#[tauri::command(async)]
+pub fn delete_piper_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    crate::piper::delete_model(&app, &id)?;
+    invalidate_piper_model_caches(&state);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn list_model_files(app: AppHandle) -> Vec<crate::models::ModelFileInfo> {
+    crate::models::list(&app)
+}
+
+/// Download the selected model files sequentially, emitting `model-download` events.
+#[tauri::command(async)]
+pub fn download_model_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<(), String> {
+    if ids.is_empty() {
+        return Err("请先勾选要下载的模型".to_string());
+    }
+    if state
+        .models_downloading
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("已有模型正在下载中".to_string());
+    }
+    let mut errors = Vec::new();
+    for id in &ids {
+        if let Err(e) = crate::models::download(&app, id) {
+            let _ = app.emit(
+                "model-download",
+                serde_json::json!({
+                    "id": id,
+                    "phase": "error",
+                    "percent": 0,
+                    "message": e,
+                    "speed_bps": 0,
+                }),
+            );
+            errors.push(format!("{id}: {e}"));
+        }
+    }
+    state.models_downloading.store(false, Ordering::SeqCst);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
+}
+
+#[tauri::command(async)]
+pub fn system_capture_available() -> bool {
+    crate::capture::available()
+}
+
+#[tauri::command(async)]
+pub fn start_corpus_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut guard = state
+        .corpus_capture
+        .lock()
+        .map_err(|_| "收录状态异常".to_string())?;
+    if guard.is_some() {
+        return Err("已经在收录中".to_string());
+    }
+    let capture = crate::capture::start()?;
+    *guard = Some(ActiveCorpusCapture {
+        capture,
+        started: std::time::Instant::now(),
+    });
+    drop(guard);
+    let _ = app.emit("corpus-state", CorpusStateEvent { recording: true });
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn stop_corpus_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<crate::corpus::CorpusFile, String> {
+    let active = state
+        .corpus_capture
+        .lock()
+        .map_err(|_| "收录状态异常".to_string())?
+        .take();
+    let result = (|| -> Result<crate::corpus::CorpusFile, String> {
+        let active = active.ok_or_else(|| "当前没有在收录".to_string())?;
+        let (samples, rate) = active.capture.stop()?;
+        let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+        if samples.is_empty() || peak < 1e-4 {
+            let opened = crate::capture::open_permission_settings();
+            if !crate::capture::is_bundled_app() {
+                return Err(if opened {
+                    "没有收录到声音：当前为开发模式运行，系统权限归属于终端/编辑器；请允许终端录制系统音频，或改用打包后的 vox-flow.app".to_string()
+                } else {
+                    "没有收录到声音：当前为开发模式运行，请在系统设置中允许终端/编辑器录制系统音频，或改用打包后的 vox-flow.app".to_string()
+                });
+            }
+            return Err(if opened {
+                "没有收录到声音：已打开系统权限设置页面，请允许「录制系统音频」权限后重试，并在播放声音时收录".to_string()
+            } else {
+                "没有收录到声音：请确认已允许录制系统音频权限，并在播放声音时收录".to_string()
+            });
+        }
+        crate::corpus::save_recording(&app, &samples, rate)
+    })();
+    let _ = app.emit("corpus-state", CorpusStateEvent { recording: false });
+    result
+}
+
+#[tauri::command]
+pub fn get_corpus_status(state: State<'_, AppState>) -> CorpusStatusPayload {
+    match state.corpus_capture.lock() {
+        Ok(guard) => match guard.as_ref() {
+            Some(active) => CorpusStatusPayload {
+                recording: true,
+                elapsed_ms: active.started.elapsed().as_millis() as u64,
+            },
+            None => CorpusStatusPayload {
+                recording: false,
+                elapsed_ms: 0,
+            },
+        },
+        Err(_) => CorpusStatusPayload {
+            recording: false,
+            elapsed_ms: 0,
+        },
+    }
+}
+
+#[tauri::command(async)]
+pub fn list_corpus_files(app: AppHandle) -> Vec<crate::corpus::CorpusFile> {
+    crate::corpus::list_files(&app)
+}
+
+#[tauri::command(async)]
+pub fn delete_corpus_file(app: AppHandle, path: String) -> Result<(), String> {
+    crate::corpus::delete_file(&app, &path)
+}
+
+#[tauri::command(async)]
+pub fn enroll_voice_from_corpus(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    name: Option<String>,
+) -> Result<crate::clone::VoiceProfileSummary, String> {
+    let mut resolved = Vec::new();
+    for p in &paths {
+        resolved.push(crate::corpus::resolve_in_dir(&app, p)?);
+    }
+    with_clone_engine(&app, &state, |engine| {
+        crate::clone::enroll_paths(&app, engine, &resolved, name)
+    })
+}
+
+#[tauri::command(async)]
+pub fn open_corpus_dir(app: AppHandle) -> Result<(), String> {
+    let dir = crate::corpus::corpus_dir(&app)?;
+    crate::tts::reveal(&dir.to_string_lossy());
+    Ok(())
+}

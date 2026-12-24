@@ -8,26 +8,54 @@
 
 ## 功能
 
-- **全局快捷键**：`⌘⇧Space`（macOS）/ `Ctrl+Shift+Space`（Windows）开始 / 停止录音
+- **按住说话（YY 语音式）**：按住快捷键（默认 `Ctrl+Space`）录音，松开后自动转写；可在「录制键」处自定义快捷键
+- **发送键**：设置一个全局快捷键（支持单个按键），按下后把当前文本框内容合成并发送到所选麦克风设备；录制键与发送键都可设为单个按键，但不能相同
+- **持续监听**：开启后麦克风常开，自动检测说话停顿并分段转写（按快捷键开始 / 停止）
+- **悬浮窗**：桌面置顶状态条，实时显示 `静默 / 录音中 / 转写中 / 播放中`，点击状态条开始 / 停止录音，拖动可移动，点击右侧箭头打开主窗口
+- **输出到麦克风设备**：转写完成自动合成语音并输出到所选输出设备（如虚拟麦克风 BlackHole / VB-Cable），可用于通话中变声输出；可随时关闭
 - **录音转写**：whisper.cpp medium（q5_0 量化，约 514MB），中文强制简体、中英混合保留英文
 - **导入音频**：点击右上角上传图标或直接把音频文件拖进窗口（wav/mp3/m4a/aiff/flac/ogg…）
 - **可编辑文本**：转写结果可手动修改后再朗读
-- **开关**：`自动复制`（写入剪贴板）、`自动播放`（转写后自动用系统语音朗读），设置本地持久化
+- **我的音色（音色克隆）**：点右上角「录入我的声音」选一段 3–30 秒清晰参考音频（或在设置里把多段收录的语料合并录入），**只做一次**特征提取并保存为小档案（`voices/<id>.json`，256 维音色向量）；之后在声音下拉框「我的音色」里直接选用，任意文字都复用已保存的特征，无需再次克隆
+  - 推理时不需要安装大型克隆模型：基础语音仍由系统 TTS（`say` / SAPI）生成，再用 OpenVoice V2 音色转换模型（ONNX，约 66MB）把音色换成录入的声音
+- **开关**：`自动复制`、`自动播放`、`输出到麦克风`、`悬浮窗`，设置持久化到应用配置目录
+- **设置界面**（右上角齿轮）：快捷键、悬浮窗、输出到麦克风、模型文件下载、可选 Piper 语音模型、克隆音源收录统一收纳在设置中，主界面保持简洁
+- **模型按需下载**：安装包不再内置模型文件。首次使用请在「设置 → 模型文件」中一键下载，默认勾选必需项（Whisper 语音识别模型 + OpenVoice 音色克隆模型）；Piper TTS 为可选项，不安装时默认使用系统语音（macOS `say` / Windows SAPI）
+- **克隆音源收录**：从当前输出设备（包括耳机）收录系统正在播放的声音（macOS 14.2+，首次需允许「录制系统音频」权限），用于保存微信语音等无法导出的语音作为音色克隆语料；可试听、删除、勾选多段并合并录入为一个音色
 - **后台常驻**：关闭窗口只隐藏到托盘，托盘菜单可显示窗口 / 触发录音 / 退出
+
+> 使用「输出到麦克风设备」前需先安装虚拟音频设备（macOS：BlackHole；Windows：VB-Cable），并在设置里选择该设备；否则会从系统默认扬声器播放。
 
 ## 目录
 
 ```
 desktop/
 ├── ui/                    # 静态前端（HTML/CSS/JS，无构建步骤）
+│   ├── index.html / core.js / settings.js / app.js      # 主窗口与设置界面
+│   ├── style.css / settings.css                          # 样式
+│   └── floating.html / floating.js / floating.css        # 悬浮状态条
 └── src-tauri/
-    ├── src/main.rs        # Tauri 命令、托盘、全局快捷键
+    ├── src/main.rs        # 应用入口、托盘、全局快捷键分发
+    ├── src/state.rs       # AppState、模型/引擎缓存、状态事件
+    ├── src/audio_cmds.rs  # 录音、持续监听、转写、合成、播放命令
+    ├── src/ui_cmds.rs     # 窗口、设置、剪贴板、音色档案命令
+    ├── src/model_cmds.rs  # 模型下载、Piper 管理、克隆语源收录命令
+    ├── src/models.rs      # 模型路径发现与按需下载（镜像回退、进度、SHA256 校验）
+    ├── src/capture.rs     # 系统输出收录（macOS 14.2+ CoreAudio Process Tap）
+    ├── src/corpus.rs      # 克隆语料 WAV 列表/保存/删除
     ├── src/stt.rs         # symphonia 解码 + whisper-rs 转写 + 简繁转换
     ├── src/recorder.rs    # cpal 麦克风录音
-    ├── src/tts.rs         # macOS say / Windows SAPI 语音合成与播放
-    ├── Info.plist         # macOS 麦克风权限说明
-    └── Entitlements.plist # macOS 麦克风 entitlement
-models/whisper-cpp/ggml-medium-q5_0.bin   # 模型（不入库，CI 构建时下载）
+    ├── src/continuous.rs  # 持续监听 + 能量 VAD 分句
+    ├── src/player.rs      # cpal 播放（可路由到虚拟麦克风输出设备）
+    ├── src/settings.rs    # 设置持久化（快捷键 / 模式 / 输出设备等）
+    ├── src/tts.rs         # macOS say / Windows SAPI 系统语音合成（默认）
+    ├── src/piper.rs       # 可选 Piper ONNX 推理引擎
+    ├── src/piper_store.rs # Piper 模型存储与预设下载
+    ├── src/clone.rs       # 音色录入（含多文件合并）+ 轻量音色转换（ONNX）
+    ├── src/resample.rs    # 音色克隆重采样
+    ├── src/Info.plist / Entitlements.plist  # macOS 权限说明
+    └── ...
+models/                    # 本地开发模型目录（不入库，运行时可自动下载到应用数据目录）
 .github/workflows/build-windows.yml        # Windows NSIS 安装包构建
 ```
 
@@ -36,15 +64,13 @@ models/whisper-cpp/ggml-medium-q5_0.bin   # 模型（不入库，CI 构建时下
 需要 Xcode Command Line Tools、Rust（≥1.90）、cmake、Node.js。
 
 ```bash
-# 下载模型（约 514MB）
-mkdir -p models/whisper-cpp
-curl -L -o models/whisper-cpp/ggml-medium-q5_0.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin
-
 cd desktop
 npm install
 npm run dev        # 或 npx tauri dev
 ```
+
+首次运行后在右上角「设置 → 模型文件」中下载模型（默认勾选 Whisper + OpenVoice，约 580MB）；
+模型存放在应用数据目录（也可以在仓库 `models/` 下放置同名文件供开发使用）。
 
 打包 macOS 应用：`npx tauri build`。
 
@@ -54,7 +80,7 @@ Tauri 不支持从 macOS 交叉编译 Windows，需要推送到 GitHub 后用 `w
 
 1. 把仓库推到 GitHub（`models/` 在 `.gitignore` 中，不需要提交模型）
 2. Actions 里手动运行 **Build Windows installer**（`workflow_dispatch`），或推 `v*` tag 触发
-3. 构建完成后下载 artifact `vox-flow-windows`，里面是 NSIS 安装包（已内嵌模型，约 500MB+）
+3. 构建完成后下载 artifact `vox-flow-windows`，里面是 NSIS 安装包（不含模型文件；首次使用在设置中下载）
 4. 目标机器是 Windows 10/11：WebView2 缺失时安装包会自动引导安装；中文语音使用系统自带 SAPI 语音（如 Microsoft Huihui），英文使用 David/Zira 等
 
 未做代码签名时，SmartScreen 可能提示未知发布者，需要“更多信息 → 仍要运行”或后续配置证书签名。
@@ -62,4 +88,6 @@ Tauri 不支持从 macOS 交叉编译 Windows，需要推送到 GitHub 后用 `w
 ## 模型与许可
 
 - whisper.cpp：MIT；Whisper 模型权重：MIT；ggml-medium-q5_0 来自 `ggerganov/whisper.cpp`
-- 使用系统自带语音（macOS `say` / Windows SAPI），无需额外 TTS 模型
+- OpenVoice V2：MIT；ONNX 导出（fp16，`converter.onnx` + `ref_encoder.onnx`）来自 `moonbox-dev/OpenVoiceV2-ONNX`
+- 使用系统自带语音（macOS `say` / Windows SAPI）作为基础发音，无需额外大型 TTS/克隆模型；Piper ONNX 为可选模型
+- 系统输出收录依赖 macOS 14.2+ 的 CoreAudio Process Tap，需要用户授权「录制系统音频」；其他系统暂不支持直接收录输出设备

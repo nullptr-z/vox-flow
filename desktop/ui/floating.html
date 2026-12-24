@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vox Flow 悬浮窗</title>
+    <link rel="stylesheet" href="floating.css" />
+  </head>
+  <body>
+    <div id="pill" class="pill" data-state="idle" title="点击录音 / 停止，拖动可移动">
+      <span class="mark" aria-hidden="true">
+        <i></i><i></i><i></i>
+      </span>
+      <span class="text-wrap">
+        <span id="label" class="label">静默</span>
+        <span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </span>
+      <span id="timer" class="timer"></span>
+      <button id="openBtn" class="open-btn" title="打开主窗口">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18l6-6-6-6" />
+        </svg>
+      </button>
+    </div>
+    <script src="floating.js"></script>
+  </body>
+</html>

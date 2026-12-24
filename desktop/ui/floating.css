@@ -1,0 +1,189 @@
+:root {
+  --rec: #e11d48;
+  --amber: #d97706;
+  --ok: #059669;
+  --accent: #4f46e5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    "PingFang SC", "Microsoft YaHei", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 12px;
+  background: rgba(24, 26, 40, 0.88);
+  color: #f4f5fb;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(15, 17, 28, 0.35);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, box-shadow 0.2s;
+  position: relative;
+}
+
+.mark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.mark i {
+  display: block;
+  width: 2.5px;
+  border-radius: 1px;
+  background: #a5abc8;
+  transition: height 0.2s, background 0.2s;
+}
+
+.mark i:nth-child(1) { height: 5px; }
+.mark i:nth-child(2) { height: 11px; }
+.mark i:nth-child(3) { height: 7px; }
+
+.text-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  pointer-events: none;
+}
+
+.label {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.wave {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+}
+
+.wave i {
+  display: block;
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: #fff;
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+.wave i:nth-child(2) { animation-delay: 0.12s; }
+.wave i:nth-child(3) { animation-delay: 0.24s; }
+.wave i:nth-child(4) { animation-delay: 0.36s; }
+
+@keyframes bounce {
+  0%, 100% { height: 4px; opacity: 0.65; }
+  50% { height: 13px; opacity: 1; }
+}
+
+.timer {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.open-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+
+.open-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Recording: red glow + pulsing ring */
+.pill[data-state="recording"] {
+  background: linear-gradient(135deg, #e11d48, #be123c);
+  border-color: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55), 0 6px 18px rgba(225, 29, 72, 0.4);
+  animation: ring 1.4s ease-out infinite;
+}
+
+.pill[data-state="recording"] .mark i {
+  background: #fff;
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+.pill[data-state="recording"] .mark i:nth-child(1) { animation-delay: 0.1s; }
+.pill[data-state="recording"] .mark i:nth-child(2) { animation-delay: 0.25s; }
+.pill[data-state="recording"] .mark i:nth-child(3) { animation-delay: 0.15s; }
+
+.pill[data-state="recording"] .wave {
+  display: flex;
+}
+
+@keyframes ring {
+  0% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55), 0 6px 18px rgba(225, 29, 72, 0.4); }
+  70% { box-shadow: 0 0 0 9px rgba(225, 29, 72, 0), 0 6px 18px rgba(225, 29, 72, 0.25); }
+  100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0), 0 6px 18px rgba(225, 29, 72, 0.25); }
+}
+
+/* Transcribing: amber */
+.pill[data-state="transcribing"] {
+  background: linear-gradient(135deg, #d97706, #b45309);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.pill[data-state="transcribing"] .mark i {
+  background: #fff;
+  animation: bounce 0.6s ease-in-out infinite;
+}
+
+/* Speaking: green */
+.pill[data-state="speaking"] {
+  background: linear-gradient(135deg, #059669, #047857);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.pill[data-state="speaking"] .mark i {
+  background: #fff;
+}

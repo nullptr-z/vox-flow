@@ -1,0 +1,418 @@
+//! Recording, continuous listening, transcription and playback commands.
+
+use std::path::Path;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_global_shortcut::Shortcut;
+
+use crate::settings::Settings;
+use crate::state::{
+    emit_status, find_model, output_dir, settle_status, transcribe_cached, with_clone_engine,
+    with_piper_engine, AppState, ContinuousSession, Synthesis,
+};
+use crate::stt::Transcription;
+
+/// Start capturing microphone audio (push-to-talk / toggle recording).
+#[tauri::command(async)]
+pub fn start_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state
+        .recording
+        .lock()
+        .map_err(|_| "录音状态异常".to_string())?;
+    if guard.is_some() {
+        return Err("已经在录音中".to_string());
+    }
+    let listening = state
+        .continuous
+        .lock()
+        .map_err(|_| "监听状态异常".to_string())?
+        .is_some();
+    if listening {
+        return Err("请先停止持续监听".to_string());
+    }
+    stop_player(&state);
+    let recording = crate::recorder::start()?;
+    *guard = Some(recording);
+    drop(guard);
+    emit_status(&app, &state, "recording");
+    Ok(())
+}
+
+/// Stop microphone capture and transcribe the recorded audio.
+#[tauri::command(async)]
+pub fn stop_recording(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    language: String,
+) -> Result<Transcription, String> {
+    let recording = {
+        let mut guard = state
+            .recording
+            .lock()
+            .map_err(|_| "录音状态异常".to_string())?;
+        guard.take()
+    };
+    let recording = recording.ok_or("当前没有在录音")?;
+    emit_status(&app, &state, "transcribing");
+    let result = (|| -> Result<Transcription, String> {
+        let (samples, rate) = recording.stop()?;
+        if samples.is_empty() {
+            return Err("没有录到声音".to_string());
+        }
+        let duration = samples.len() as f64 / rate as f64;
+        if duration < 0.3 {
+            return Err("录音太短".to_string());
+        }
+        let model = find_model(&app)?;
+        transcribe_cached(&state, &model, &samples, rate, &language, duration)
+    })();
+    settle_status(&app, "transcribing");
+    result
+}
+
+/// Start continuous listening: VAD splits speech into chunks, transcribed in the background.
+#[tauri::command(async)]
+pub fn start_continuous(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    language: String,
+) -> Result<(), String> {
+    if state
+        .recording
+        .lock()
+        .map_err(|_| "录音状态异常".to_string())?
+        .is_some()
+    {
+        return Err("请先停止当前录音".to_string());
+    }
+    let mut guard = state
+        .continuous
+        .lock()
+        .map_err(|_| "监听状态异常".to_string())?;
+    if guard.is_some() {
+        return Err("已在持续监听中".to_string());
+    }
+    stop_player(&state);
+    let model = find_model(&app)?;
+
+    let (chunk_tx, chunk_rx) = mpsc::channel::<(Vec<f32>, u32)>();
+    let alive = Arc::new(AtomicBool::new(true));
+    let worker_alive = alive.clone();
+    let app_worker = app.clone();
+    let language_worker = language.clone();
+    let model_worker = model.clone();
+
+    std::thread::spawn(move || {
+        while let Ok((samples, rate)) = chunk_rx.recv() {
+            if !worker_alive.load(Ordering::Relaxed) {
+                break;
+            }
+            let duration = samples.len() as f64 / rate as f64;
+            let st = app_worker.state::<AppState>();
+            if !st.speech_active.load(Ordering::Relaxed) {
+                emit_status(&app_worker, &st, "transcribing");
+            }
+            let res = transcribe_cached(
+                &st,
+                &model_worker,
+                &samples,
+                rate,
+                &language_worker,
+                duration,
+            );
+            if !worker_alive.load(Ordering::Relaxed) {
+                break;
+            }
+            match res {
+                Ok(transcription) => {
+                    if !transcription.text.trim().is_empty() {
+                        let _ = app_worker.emit("continuous-result", &transcription);
+                    }
+                    settle_status(&app_worker, "transcribing");
+                }
+                Err(e) => {
+                    let _ = app_worker.emit("continuous-error", e);
+                    settle_status(&app_worker, "transcribing");
+                }
+            }
+        }
+    });
+
+    let app_speech = app.clone();
+    let alive_chunk = alive.clone();
+    let alive_speech = alive.clone();
+    let continuous = crate::continuous::start(
+        move |samples, rate| {
+            if alive_chunk.load(Ordering::Relaxed) {
+                let _ = chunk_tx.send((samples, rate));
+            }
+        },
+        move |active| {
+            if !alive_speech.load(Ordering::Relaxed) {
+                return;
+            }
+            let st = app_speech.state::<AppState>();
+            st.speech_active.store(active, Ordering::Relaxed);
+            if active {
+                emit_status(&app_speech, &st, "recording");
+            } else {
+                let current = st.status.lock().map(|s| s.clone()).unwrap_or_default();
+                if current == "recording" {
+                    emit_status(&app_speech, &st, "idle");
+                }
+            }
+        },
+    )?;
+
+    state.speech_active.store(false, Ordering::Relaxed);
+    *guard = Some(ContinuousSession { continuous, alive });
+    drop(guard);
+    emit_status(&app, &state, "idle");
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn stop_continuous(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let session = state
+        .continuous
+        .lock()
+        .map_err(|_| "监听状态异常".to_string())?
+        .take();
+    state.speech_active.store(false, Ordering::Relaxed);
+    if let Some(session) = session {
+        session.alive.store(false, Ordering::Relaxed);
+        session.continuous.stop();
+    }
+    stop_player(&state);
+    settle_status(&app, "speaking");
+    emit_status(&app, &state, "idle");
+    Ok(())
+}
+
+/// Local speech-to-text from an audio file with whisper.cpp.
+#[tauri::command(async)]
+pub fn transcribe(
+    app: AppHandle,
+    audio_path: String,
+    language: String,
+) -> Result<Transcription, String> {
+    let model = find_model(&app)?;
+    crate::stt::transcribe_file(&model, Path::new(&audio_path), &language)
+}
+
+/// Synthesize speech with the selected voice, save as wav, then play it.
+#[tauri::command(async)]
+pub fn synthesize(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+    voice: Option<String>,
+    language: String,
+    to_mic: Option<bool>,
+) -> Result<Synthesis, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("待合成的文本为空".to_string());
+    }
+    let force_mic = to_mic.unwrap_or(false);
+    if force_mic {
+        let has_device = state
+            .settings
+            .lock()
+            .map(|s| !s.output_device.trim().is_empty())
+            .unwrap_or(false);
+        if !has_device {
+            return Err("请先在设置中选择输出到麦克风的设备".to_string());
+        }
+    }
+    let voice = voice.filter(|v| !v.trim().is_empty());
+
+    // Reuse the last synthesis for identical text / voice / language instead of
+    // regenerating the wav on every "朗读" or send-key press.
+    let cache_key = format!(
+        "{}\u{1f}{}\u{1f}{}",
+        language,
+        voice.as_deref().unwrap_or(""),
+        text
+    );
+    let cached = state.synth_cache.lock().ok().and_then(|cache| {
+        cache
+            .get(&cache_key)
+            .filter(|p| Path::new(p.as_str()).is_file())
+            .cloned()
+    });
+    if let Some(existing) = cached {
+        play_audio_inner(&app, &state, &existing, force_mic)?;
+        return Ok(Synthesis {
+            output_path: existing,
+        });
+    }
+
+    let out_dir = output_dir(&app);
+    std::fs::create_dir_all(&out_dir).map_err(|e| format!("创建输出目录失败: {e}"))?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let out_path = out_dir.join(format!("voxflow_{stamp}.wav"));
+
+    if let Some(id) = voice.as_deref().and_then(|v| v.strip_prefix("piper:")) {
+        let (samples, rate) =
+            with_piper_engine(&app, &state, id, |engine| engine.synthesize(&text))?;
+        crate::clone::write_wav(&out_path, &samples, rate)?;
+    } else if let Some(id) = voice.as_deref().and_then(|v| v.strip_prefix("clone:")) {
+        // One-time enrolled voice profile: synthesize a neutral base with the
+        // system voice, then apply the saved tone-colour embedding locally.
+        let profile = crate::clone::load_profile(&app, id)?;
+        let base_path = out_dir.join(format!("base_{stamp}.wav"));
+        crate::tts::synthesize(&text, None, &language, &base_path)?;
+        let result = (|| -> Result<(), String> {
+            let (mono, rate) = crate::stt::decode_mono(&base_path)?;
+            let pcm = if rate == crate::clone::SR {
+                mono
+            } else {
+                crate::clone::resample_sinc(&mono, rate, crate::clone::SR)
+            };
+            let wav = with_clone_engine(&app, &state, |engine| {
+                engine.convert(&pcm, &profile.embedding)
+            })?;
+            crate::clone::write_wav(&out_path, &wav, crate::clone::SR)
+        })();
+        let _ = std::fs::remove_file(&base_path);
+        result?;
+    } else {
+        crate::tts::synthesize(&text, voice.as_deref(), &language, &out_path)?;
+    }
+
+    let out_str = out_path.to_string_lossy().into_owned();
+    if let Ok(mut cache) = state.synth_cache.lock() {
+        if cache.len() >= 32 {
+            if let Some(oldest) = cache.keys().next().cloned() {
+                cache.remove(&oldest);
+            }
+        }
+        cache.insert(cache_key, out_str.clone());
+    }
+    play_audio_inner(&app, &state, &out_str, force_mic)?;
+    Ok(Synthesis {
+        output_path: out_str,
+    })
+}
+
+pub(crate) fn stop_player(state: &AppState) {
+    if let Ok(mut guard) = state.player.lock() {
+        if let Some(player) = guard.take() {
+            drop(player);
+        }
+    }
+}
+
+pub(crate) fn play_audio_inner(
+    app: &AppHandle,
+    state: &AppState,
+    path: &str,
+    force_mic: bool,
+) -> Result<(), String> {
+    stop_player(state);
+    let settings = state
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| Settings::default());
+    let device = if force_mic {
+        Some(settings.output_device.clone()).filter(|d| !d.trim().is_empty())
+    } else if settings.output_to_mic && !settings.output_device.trim().is_empty() {
+        Some(settings.output_device.clone())
+    } else {
+        None
+    };
+    let app_done = app.clone();
+    let player = crate::player::play_file(Path::new(path), device.as_deref(), move || {
+        settle_status(&app_done, "speaking");
+    })?;
+    if let Ok(mut guard) = state.player.lock() {
+        *guard = Some(player);
+    }
+    emit_status(app, state, "speaking");
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn play_audio(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    play_audio_inner(&app, &state, &path, false)
+}
+
+#[tauri::command]
+pub fn stop_audio(app: AppHandle, state: State<'_, AppState>) {
+    stop_player(&state);
+    settle_status(&app, "speaking");
+}
+
+/// Shortcut helpers used by the settings command and startup registration.
+pub(crate) fn parse_shortcut(label: &str, accelerator: &str) -> Result<Shortcut, String> {
+    Shortcut::from_str(accelerator)
+        .map_err(|e| format!("{label}「{accelerator}」无效: {e}"))
+}
+
+/// Register the record and send global shortcuts, rejecting a conflict where both are
+/// bound to the same key. On failure the previous shortcuts are restored.
+pub(crate) fn register_shortcuts(
+    app: &AppHandle,
+    state: &AppState,
+    new: &Settings,
+    old: Option<&Settings>,
+) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    let record = parse_shortcut("录制键", &new.hotkey)?;
+    let send = if new.send_hotkey.trim().is_empty() {
+        None
+    } else {
+        Some(parse_shortcut("发送键", &new.send_hotkey)?)
+    };
+    if send == Some(record) {
+        return Err("录制键和发送键不能设置为同一个按键".to_string());
+    }
+
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let result = (|| -> Result<(), String> {
+        gs.register(record)
+            .map_err(|e| format!("录制键「{}」注册失败: {e}", new.hotkey))?;
+        if let Some(send) = send {
+            gs.register(send)
+                .map_err(|e| format!("发送键「{}」注册失败: {e}", new.send_hotkey))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(e) = result {
+        let _ = gs.unregister_all();
+        if let Some(old) = old {
+            if let Ok(r) = Shortcut::from_str(&old.hotkey) {
+                let _ = gs.register(r);
+            }
+            if let Ok(s) = Shortcut::from_str(&old.send_hotkey) {
+                let _ = gs.register(s);
+            }
+        }
+        return Err(e);
+    }
+
+    if let Ok(mut guard) = state.record_shortcut.lock() {
+        *guard = Some(record);
+    }
+    if let Ok(mut guard) = state.send_shortcut.lock() {
+        *guard = send;
+    }
+    Ok(())
+}

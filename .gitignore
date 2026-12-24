@@ -1,0 +1,13 @@
+# Rust / Tauri
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+desktop/node_modules/
+
+# Large model weights (downloaded at build time in CI)
+models/
+
+# Runtime output
+output/
+samples/*.aiff
+
+.DS_Store

@@ -1,0 +1,461 @@
+/* ---------- push-to-talk recording ---------- */
+
+async function startRecording() {
+  if (state.busy || state.recording || state.starting) return;
+  if (state.listening) return;
+  if (state.settings.mode === "continuous") return;
+  state.starting = (async () => {
+    try {
+      setStatus("正在启动录音…", "busy");
+      await invoke("stop_audio");
+      $("stopBtn").hidden = true;
+      await invoke("start_recording");
+      state.recording = true;
+      startRecTimer();
+      setDot("rec");
+      setStatus("正在录音… 松开完成转写", "rec");
+    } catch (e) {
+      state.recording = false;
+      stopRecTimer();
+      setDot("");
+      setStatus(String(e), "error");
+    }
+    renderRecordButton();
+  })();
+  const p = state.starting;
+  await p;
+  if (state.starting === p) state.starting = null;
+}
+
+async function stopRecording() {
+  if (state.starting) await state.starting;
+  if (!state.recording) return;
+  state.recording = false;
+  stopRecTimer();
+  state.busy = true;
+  renderRecordButton();
+  setDot("busy");
+  setStatus("正在转写…", "busy");
+  try {
+    const res = await invoke("stop_recording", {
+      language: $("language").value,
+    });
+    await handleTranscription(res);
+  } catch (e) {
+    setStatus(String(e), "error");
+  } finally {
+    state.busy = false;
+    renderRecordButton();
+    if (state.listening) setDot("listening");
+    else setDot($("text").value.trim() ? "ok" : "");
+  }
+}
+
+function toggleRecording() {
+  if (state.settings.mode === "continuous") {
+    toggleContinuous();
+    return;
+  }
+  if (state.busy) return;
+  if (state.recording) stopRecording();
+  else startRecording();
+}
+
+/* ---------- continuous listening ---------- */
+
+async function startContinuous() {
+  if (state.busy || state.listening) return;
+  try {
+    setStatus("正在启动持续监听…", "busy");
+    await invoke("stop_audio");
+    $("stopBtn").hidden = true;
+    await invoke("start_continuous", { language: $("language").value });
+    state.listening = true;
+    startRecTimer();
+    setDot("listening");
+    setStatus("持续监听中… 停顿后自动转写", "ok");
+  } catch (e) {
+    state.listening = false;
+    setStatus(String(e), "error");
+  }
+  renderRecordButton();
+}
+
+async function stopContinuous() {
+  if (!state.listening) return;
+  state.listening = false;
+  stopRecTimer();
+  try {
+    await invoke("stop_continuous");
+  } catch (e) {
+    setStatus(String(e), "error");
+  }
+  setDot("");
+  setStatus("已停止持续监听");
+  renderRecordButton();
+}
+
+function toggleContinuous() {
+  if (state.listening) stopContinuous();
+  else startContinuous();
+}
+
+/* ---------- hotkey events ---------- */
+
+function onHotkeyDown() {
+  if (state.capturingHotkey) return;
+  if (state.held) return;
+  state.held = true;
+  if (state.settings.mode === "continuous") {
+    toggleContinuous();
+    return;
+  }
+  state.pttHotkey = true;
+  startRecording();
+}
+
+function onHotkeyUp() {
+  if (!state.held) return;
+  state.held = false;
+  if (state.settings.mode === "continuous") return;
+  if (state.pttHotkey) {
+    state.pttHotkey = false;
+    stopRecording();
+  }
+}
+
+/* ---------- transcription result handling ---------- */
+
+async function handleTranscription(res, opts = {}) {
+  const text = (res.text || "").trim();
+  const area = $("text");
+  if (opts.append) {
+    const existing = area.value.trimEnd();
+    area.value = existing ? `${existing}\n${text}` : text;
+    area.scrollTop = area.scrollHeight;
+  } else {
+    area.value = res.text || "";
+  }
+  const segments = res.segments ? res.segments.length : 0;
+  $("sttMeta").textContent = `${res.language} · ${res.duration.toFixed(1)}s · ${segments} 段`;
+  updateCharCount();
+
+  if (!text) {
+    setStatus("未识别到有效语音");
+    return;
+  }
+
+  const steps = [];
+  if (state.settings.auto_copy) {
+    try {
+      await invoke("copy_to_clipboard", { text });
+      steps.push("已复制到剪贴板");
+    } catch (e) {
+      steps.push("复制失败");
+    }
+  }
+  const shouldSpeak = state.settings.auto_play || state.settings.output_to_mic;
+  if (shouldSpeak) {
+    setStatus([...steps, "正在合成…"].join(" · "), "busy");
+    const ok = await doSynthesize(text);
+    if (ok) {
+      steps.push(state.settings.output_to_mic ? "已输出到麦克风设备" : "正在播放");
+      setDot("ok");
+      setStatus(steps.join(" · "), "ok");
+    }
+  } else {
+    setDot("ok");
+    setStatus(steps.length ? steps.join(" · ") : "转写完成", "ok");
+  }
+}
+
+async function doSynthesize(textOverride, opts = {}) {
+  const text = (textOverride || $("text").value).trim();
+  if (!text || state.synthesizing) return false;
+  state.synthesizing = true;
+  $("synthBtn").disabled = true;
+  $("synthBtn").textContent = "合成中…";
+  $("stopBtn").hidden = true;
+  try {
+    const args = {
+      text,
+      voice: $("voice").value || null,
+      language: $("language").value,
+    };
+    if (opts.toMic) args.toMic = true;
+    const res = await invoke("synthesize", args);
+    state.outputPath = res.outputPath;
+    return true;
+  } catch (e) {
+    setStatus(String(e), "error");
+    return false;
+  } finally {
+    state.synthesizing = false;
+    $("synthBtn").textContent = "朗读";
+    $("synthBtn").disabled = !$("text").value.trim();
+  }
+}
+
+// Global send key: synthesize the current text and route it to the mic device.
+async function sendToMic() {
+  if (state.capturingHotkey) return;
+  if (state.busy || state.recording || state.synthesizing) return;
+  const text = $("text").value.trim();
+  if (!text) {
+    setStatus("没有可发送的文本", "error");
+    return;
+  }
+  setDot("busy");
+  setStatus("正在发送到麦克风…", "busy");
+  const ok = await doSynthesize(text, { toMic: true });
+  if (ok) {
+    setDot("ok");
+    setStatus("已发送到麦克风", "ok");
+  } else {
+    setDot($("text").value.trim() ? "ok" : "");
+  }
+}
+
+async function doStop() {
+  try {
+    await invoke("stop_audio");
+    $("stopBtn").hidden = true;
+    setStatus("已停止播放");
+  } catch (e) {
+    setStatus(String(e), "error");
+  }
+}
+
+/* ---------- file import ---------- */
+
+async function transcribePath(path) {
+  if (state.busy || state.recording || state.listening) return;
+  const ext = (path.split(".").pop() || "").toLowerCase();
+  if (!AUDIO_EXTS.includes(ext)) {
+    setStatus(`不支持的文件类型: .${ext}`, "error");
+    return;
+  }
+  state.busy = true;
+  renderRecordButton();
+  setDot("busy");
+  setStatus(`正在转写 ${path.split("/").pop()}…`, "busy");
+  try {
+    const res = await invoke("transcribe", {
+      audioPath: path,
+      language: $("language").value,
+    });
+    await handleTranscription(res);
+  } catch (e) {
+    setStatus(String(e), "error");
+  } finally {
+    state.busy = false;
+    renderRecordButton();
+    if (state.listening) setDot("listening");
+    else setDot($("text").value.trim() ? "ok" : "");
+  }
+}
+
+async function pickAndTranscribe() {
+  if (state.busy || state.recording || state.listening) return;
+  try {
+    const path = await invoke("pick_audio");
+    if (path) await transcribePath(path);
+  } catch (e) {
+    setStatus(String(e), "error");
+  }
+}
+
+
+/* ---------- events / init ---------- */
+
+async function initEvents() {
+  await tauri.event.listen("hotkey-down", () => onHotkeyDown());
+  await tauri.event.listen("hotkey-up", () => onHotkeyUp());
+  await tauri.event.listen("send-hotkey", () => sendToMic());
+  await tauri.event.listen("toggle-recording", () => toggleRecording());
+  await tauri.event.listen("model-download", (event) => onModelProgress(event.payload));
+  await tauri.event.listen("continuous-result", (event) => {
+    handleTranscription(event.payload, { append: true });
+  });
+  await tauri.event.listen("continuous-error", (event) => {
+    setStatus(String(event.payload), "error");
+  });
+  await tauri.event.listen("app-state", (event) => {
+    const st = event.payload && event.payload.state;
+    // Show the stop button only while playback is actually active.
+    $("stopBtn").hidden = st !== "speaking";
+    if (!state.listening) return;
+    if (st === "recording") {
+      setDot("rec");
+      setStatus("检测到语音…", "rec");
+    } else if (st === "transcribing") {
+      setDot("busy");
+      setStatus("正在转写…", "busy");
+    } else if (st === "speaking") {
+      setDot("ok");
+      setStatus(
+        state.settings.output_to_mic ? "正在输出到麦克风设备…" : "正在播放…",
+        "ok"
+      );
+    } else if (st === "idle") {
+      if (!state.busy) {
+        setDot("listening");
+        setStatus("持续监听中… 停顿后自动转写", "ok");
+      }
+    }
+  });
+
+  const zone = document.body;
+  zone.addEventListener("dragover", (e) => e.preventDefault());
+  zone.addEventListener("drop", (e) => e.preventDefault());
+  await tauri.event.listen("tauri://drag-over", () => {
+    document.body.classList.add("dragging");
+  });
+  await tauri.event.listen("tauri://drag-leave", () => {
+    document.body.classList.remove("dragging");
+  });
+  await tauri.event.listen("tauri://drag-drop", (event) => {
+    document.body.classList.remove("dragging");
+    const paths = event.payload && event.payload.paths;
+    if (paths && paths.length) transcribePath(paths[0]);
+  });
+}
+
+function initRecordButton() {
+  const btn = $("recordBtn");
+  btn.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    if (state.settings.mode === "continuous") return;
+    e.preventDefault();
+    state.pointerRecording = true;
+    try {
+      btn.setPointerCapture(e.pointerId);
+    } catch (_) {}
+    startRecording();
+  });
+  const end = () => {
+    if (!state.pointerRecording) return;
+    state.pointerRecording = false;
+    if (state.settings.mode === "hold") stopRecording();
+  };
+  btn.addEventListener("pointerup", end);
+  btn.addEventListener("pointercancel", end);
+  btn.addEventListener("click", () => {
+    if (state.settings.mode === "continuous") toggleContinuous();
+  });
+  btn.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+async function setMode(mode) {
+  if (state.settings.mode === mode) return;
+  if (state.listening) await stopContinuous();
+  if (state.recording) return;
+  const ok = await patchSettings({ mode });
+  if (ok) {
+    setStatus(
+      mode === "continuous"
+        ? "持续监听模式：按快捷键开始 / 停止监听"
+        : "按住说话模式：按住快捷键录音，松开完成转写"
+    );
+  }
+}
+
+async function init() {
+  if (!tauri) {
+    setStatus("请通过 Tauri 运行此页面", "error");
+    return;
+  }
+
+  initRecordButton();
+  $("fileBtn").addEventListener("click", pickAndTranscribe);
+  $("enrollBtn").addEventListener("click", enrollVoice);
+  $("settingsBtn").addEventListener("click", openSettings);
+  $("settingsClose").addEventListener("click", closeSettings);
+  $("settingsModal").addEventListener("click", (e) => {
+    if (e.target === $("settingsModal")) closeSettings();
+  });
+  document.querySelectorAll(".settings-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("settingsModal").hidden && !state.capturingHotkey) closeSettings();
+  });
+  $("downloadModelsBtn").addEventListener("click", downloadSelectedModels);
+  $("importModelBtn").addEventListener("click", importModel);
+  $("corpusRecordBtn").addEventListener("click", toggleCorpusRecording);
+  $("corpusEnrollBtn").addEventListener("click", enrollFromCorpus);
+  $("corpusOpenBtn").addEventListener("click", async () => {
+    try {
+      await invoke("open_corpus_dir");
+    } catch (e) {
+      setCorpusStatus(String(e), "error");
+    }
+  });
+  $("synthBtn").addEventListener("click", async () => {
+    setStatus("正在合成…", "busy");
+    const ok = await doSynthesize();
+    if (ok) {
+      setDot("ok");
+      setStatus(
+        state.settings.output_to_mic ? "正在输出到麦克风设备" : "正在播放",
+        "ok"
+      );
+    }
+  });
+  $("stopBtn").addEventListener("click", doStop);
+  $("text").addEventListener("input", updateCharCount);
+  $("language").addEventListener("change", applyLanguageVoice);
+
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setMode(btn.dataset.mode));
+  });
+  $("hotkeyEdit").addEventListener("click", () => {
+    if (state.capturingHotkey === "hotkey") stopHotkeyCapture();
+    else startHotkeyCapture("hotkey");
+  });
+  $("hotkeyReset").addEventListener("click", async () => {
+    const ok = await patchSettings({ hotkey: DEFAULT_HOTKEY });
+    if (ok) setStatus(`录制键已恢复为 ${prettyHotkey(DEFAULT_HOTKEY)}`, "ok");
+  });
+  $("sendHotkeyEdit").addEventListener("click", () => {
+    if (state.capturingHotkey === "send_hotkey") stopHotkeyCapture();
+    else startHotkeyCapture("send_hotkey");
+  });
+  $("sendHotkeyReset").addEventListener("click", async () => {
+    const ok = await patchSettings({ send_hotkey: "" });
+    if (ok) setStatus("已清除发送键", "ok");
+  });
+
+  $("autoCopy").addEventListener("change", (e) =>
+    patchSettings({ auto_copy: e.target.checked })
+  );
+  $("autoPlay").addEventListener("change", (e) =>
+    patchSettings({ auto_play: e.target.checked })
+  );
+  $("floatingToggle").addEventListener("change", (e) =>
+    patchSettings({ floating: e.target.checked })
+  );
+  $("outputToMic").addEventListener("change", (e) =>
+    patchSettings({ output_to_mic: e.target.checked })
+  );
+  $("outputDevice").addEventListener("change", (e) =>
+    patchSettings({ output_device: e.target.value })
+  );
+  $("proxyPort").addEventListener("change", (e) => saveProxyPort(e.target.value));
+
+  await loadSettings();
+  // If the webview reloaded while the settings view was open, shrink back.
+  invoke("set_settings_window", { open: false }).catch(() => {});
+  await loadOutputDevices();
+  renderSettings();
+  updateCharCount();
+  loadVoices();
+  await initEvents();
+  await loadModelFiles();
+  if (state.modelFiles.some((f) => f.required && !f.installed)) {
+    setStatus("请先在设置中下载模型文件", "error");
+  }
+}
+
+init();
