@@ -463,3 +463,14 @@ textarea::placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.output-info {
+  margin: 0;
+  font-size: 10.5px;
+  color: #8a8fa6;
+  height: 14px;
+  line-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -88,11 +88,13 @@
         </div>
         <div class="actions">
           <button id="stopBtn" class="btn ghost" hidden>■ 停止</button>
+          <button id="sendBtn" class="btn ghost" disabled title="合成当前文本并输出到所选麦克风设备">发送</button>
           <button id="synthBtn" class="btn primary" disabled>朗读</button>
         </div>
       </footer>
 
       <p id="status" class="status"></p>
+      <p id="outputInfo" class="output-info"></p>
     </main>
 
     <div id="settingsModal" class="modal-overlay settings-overlay" hidden>

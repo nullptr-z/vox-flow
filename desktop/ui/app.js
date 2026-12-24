@@ -174,6 +174,7 @@ async function doSynthesize(textOverride, opts = {}) {
   if (!text || state.synthesizing) return false;
   state.synthesizing = true;
   $("synthBtn").disabled = true;
+  if ($("sendBtn")) $("sendBtn").disabled = true;
   $("synthBtn").textContent = "合成中…";
   $("stopBtn").hidden = true;
   try {
@@ -193,6 +194,7 @@ async function doSynthesize(textOverride, opts = {}) {
     state.synthesizing = false;
     $("synthBtn").textContent = "朗读";
     $("synthBtn").disabled = !$("text").value.trim();
+    if ($("sendBtn")) $("sendBtn").disabled = !$("text").value.trim();
   }
 }
 
@@ -392,6 +394,7 @@ async function init() {
       setCorpusStatus(String(e), "error");
     }
   });
+  $("sendBtn").addEventListener("click", () => sendToMic());
   $("synthBtn").addEventListener("click", async () => {
     setStatus("正在合成…", "busy");
     const ok = await doSynthesize();

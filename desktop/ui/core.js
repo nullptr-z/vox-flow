@@ -59,6 +59,23 @@ function updateCharCount() {
   const len = $("text").value.length;
   $("charCount").textContent = `${len} 字`;
   $("synthBtn").disabled = len === 0 || state.synthesizing;
+  if ($("sendBtn")) $("sendBtn").disabled = len === 0 || state.synthesizing;
+}
+
+function updateOutputInfo() {
+  const el = $("outputInfo");
+  if (!el) return;
+  const s = state.settings;
+  const dev = (s.output_device || "").trim();
+  if (dev) {
+    el.textContent = s.output_to_mic
+      ? `输出麦克风：${dev}`
+      : `输出设备：${dev}（朗读仍走系统默认输出）`;
+  } else if (s.output_to_mic) {
+    el.textContent = "输出到麦克风：未选择输出设备";
+  } else {
+    el.textContent = "输出：系统默认输出";
+  }
 }
 
 /* ---------- hotkey formatting ---------- */
@@ -121,6 +138,7 @@ function renderSettings() {
   $("autoCopy").checked = s.auto_copy;
   $("autoPlay").checked = s.auto_play;
   $("outputToMic").checked = s.output_to_mic;
+  updateOutputInfo();
   $("floatingToggle").checked = s.floating;
   if ($("proxyPort")) $("proxyPort").value = s.proxy_port || "";
 

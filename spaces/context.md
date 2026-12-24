@@ -5,6 +5,7 @@
 机器：Apple M1 / 8GB / macOS 14.4，磁盘清理后约 70GB 可用。
 
 已完成：
+
 - Python 环境：`.venv`（uv，Python 3.11.7），依赖见 `pyproject.toml`
 - STT：faster-whisper 1.2.1，medium 模型已下载到 `models/faster-whisper-medium`（SHA256 已校验）
   - 加载方式：`WhisperModel("models/faster-whisper-medium", device="cpu", compute_type="int8")`
@@ -16,14 +17,17 @@
 - 音频工具：ffmpeg 9.0（imageio-ffmpeg 自带静态二进制，已软链到 `.venv/bin/ffmpeg` 和 `~/.local/bin/ffmpeg`；brew 源码编译太慢已放弃）
 
 网络注意：
+
 - huggingface.co 直连不通；本地 socks5 代理 `127.0.0.1:7890` 可用（curl 用 `--proxy socks5h://127.0.0.1:7890`）
 - hf-mirror.com / modelscope.cn 可直连但单连接慢，大文件可分段并行下载
 - huggingface_hub 走 hf-mirror 曾触发限流，最终模型是从 hf-mirror + modelscope 分段拼的
 
 与 idea.md 不一致之处：
+
 - Mizuoto 本体许可证是 GPL-3.0-only，不是 Apache-2.0（其内部引擎如 Qwen3-TTS/CosyVoice 才是 Apache-2.0）。商用分发前需重新评估。
 
 环境踩坑：
+
 - 用户 shell 中 `sleep` 被覆盖（实际执行的是 `pmset displaysleepnow`），脚本里需要等待请用 `/bin/sleep`
 - macOS `say` 在无头环境会挂起，不能用来生成测试音频
 
@@ -38,6 +42,7 @@
 - 简繁体修复：Whisper 中文输出会漂移（如 TTS 回环音频输出 `哇,這什麼玩意兒`）。已加 `initial_prompt="以下是一段中文普通话语音。"` + `zhconv` 强制转 zh-cn（只加"使用简体中文"提示词会劣化识别，如 转→拽，所以用中性提示词 + 后处理）
 
 待办：
+
 - 用真实录音验证 STT
 - 用户决定：克隆 TTS 后续再说（Qwen3-TTS 0.6B Base 2.4GB 或 CosyVoice2 0.5B 2.9GB）
 - 后续接入克隆引擎实现 `TTSEngine`
@@ -47,7 +52,7 @@
 
 - 环境：已装 Xcode CLT 15.3（用户操作）；Rust 1.86 → 1.100.1（rustup 需用官方源，rsproxy 504；移除了已废弃的 rls 组件）；npm `@tauri-apps/cli` 2.13.1
 - 位置：`desktop/`（`ui/` 静态前端 + `src-tauri/` Rust 后端），`tauri.conf.json` 用 `frontendDist: ../ui`、`withGlobalTauri: true`、`bundle.active: false`
-- Rust 命令（`src-tauri/src/main.rs`）：`pick_audio`(rfd)、`transcribe`(spawn `.venv/bin/vox-flow --stt-only --json`，临时方案)、`synthesize`(say + ffmpeg → output/ui_<ts>.wav → afplay)、`play_audio`、`stop_audio`、`reveal_output`、`list_voices`
+- Rust 命令（`src-tauri/src/main.rs`）：`pick_audio`(rfd)、`transcribe`(spawn `.venv/bin/vox-flow --stt-only --json`，临时方案)、`synthesize`(say + ffmpeg → output/ui\_<ts>.wav → afplay)、`play_audio`、`stop_audio`、`reveal_output`、`list_voices`
 - UI：三步卡片（选音频/拖拽 → 编辑文本 → 选声音合成播放），Python CLI 加了 `--json`
 - 运行：`cd desktop && npm run dev`（或 `npx tauri dev`）；已编译通过并成功启动
 - 注意：不要用全局 `cargo tauri`（是旧版 1.2.3，会 panic），用 `npx tauri`
@@ -71,6 +76,7 @@
 ## 2026-12-24 音色克隆：enrollment 一次提取 + 轻量推理
 
 方案（用户选择“enrollment 时保存产出，不再安装克隆大模型”）：
+
 - 模型：OpenVoice V2 tone-color converter 的 ONNX fp16 导出（`moonbox-dev/OpenVoiceV2-ONNX`，MIT，converter.onnx 64.3MB + ref_encoder.onnx 1.6MB，共约 66MB）
 - 推理：不装 Qwen3-TTS / CosyVoice 等 0.5B–1.7B 克隆大模型；基础语音用现有系统 TTS（macOS `say` / Windows SAPI，均输出 22.05kHz 单声道），再用 converter 做音色转换
 - Enrollment（一次性）：选 3–30s 清晰参考音频 → 重采样 22.05kHz → `ref_encoder.onnx` 提取 256 维音色 embedding → 存 `app_config_dir/voices/<id>.json`（约 3–4KB）；之后任意文本合成只读该档案
@@ -81,6 +87,7 @@
 - 许可：OpenVoice V2 / ONNX 导出均 MIT；避开了 Mizuoto 的 GPL-3.0 问题
 
 待验证：
+
 - 真实录音用自己声音做 enrollment 的主观听感（当前用 `samples/my_voice.wav` 验证了 embedding 数值与转换输出非静音）
 - Windows CI 实际构建 & SAPI 22.05kHz 输出格式
 
