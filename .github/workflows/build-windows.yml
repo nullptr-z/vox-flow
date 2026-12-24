@@ -43,9 +43,8 @@ jobs:
       - name: Build Tauri app (NSIS installer)
         working-directory: desktop
         env:
-          # Use the bindings bundled with whisper-rs-sys instead of running bindgen
-          WHISPER_DONT_GENERATE_BINDINGS: "1"
-          # espeak-rs-sys runs bindgen for its C headers; LLVM ships on windows-latest
+          # espeak-rs-sys and whisper-rs-sys run bindgen; LLVM ships on windows-latest.
+          # (whisper-rs-sys's prebuilt bindings are Linux-only, so generate them here.)
           LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
         run: npx tauri build --bundles nsis
 

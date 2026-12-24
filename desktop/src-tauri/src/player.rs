@@ -114,7 +114,7 @@ pub fn play_file(
             let samples = if rate == out_rate {
                 samples
             } else {
-                crate::stt::resample_linear(&samples, rate, out_rate)
+                crate::resample::resample_sinc_fast(&samples, rate, out_rate)
             };
 
             let done = Arc::new(AtomicBool::new(false));

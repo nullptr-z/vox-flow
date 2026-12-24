@@ -279,7 +279,7 @@ pub fn synthesize(
                 crate::clone::resample_sinc(&mono, rate, crate::clone::SR)
             };
             let wav = with_clone_engine(&app, &state, |engine| {
-                engine.convert(&pcm, &profile.embedding)
+                engine.convert(&pcm, &profile.embedding, Some(&profile.spectrum))
             })?;
             crate::clone::write_wav(&out_path, &wav, crate::clone::SR)
         })();

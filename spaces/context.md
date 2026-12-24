@@ -124,3 +124,17 @@
 - 设置页改为全屏式布局（左侧分类导航「通用 / 模型与语音 / 克隆音源」+ 右侧内容区）。打开设置时主窗口从 440×460 临时放大为 900×760 并居中，关闭时恢复原尺寸与位置（由 Rust 命令 `set_settings_window` 处理，原几何信息存在 Rust 静态状态里；Esc 关闭设置；页面重载时也会自动恢复小窗）
 - 下载进度：`model-download` 事件新增 `speed_bps`（250ms 采样 + 指数平滑，每 500ms 推送一次），前端显示 `百分比 · 3.2 MB/s`；Whisper/OpenVoice/Piper 预设下载均接入流式进度与速率
 - 代理：设置新增 `proxy_port`（默认 `7890`，留空=直连），保存在 `settings.json`；所有 curl 下载通过 `--proxy socks5h://127.0.0.1:<port>`；后端校验端口 1–65535，前端即时提示。配置位置：设置 → 模型与语音 → 下载网络
+
+## 2026-12-24 合成音质修复（“AI 感/电音”问题排查）
+
+- 现象：克隆音色（我的音色）合成结果 AI 感重、像电音
+- 诊断：
+  - 实现与 OpenVoice V2 ONNX 官方 pipeline 一致（embedding 余弦 0.999+，输出频谱分布一致），不是数值 bug
+  - OpenVoice V2 对系统 TTS（`say` Tingting）输入会明显压暗 1–6 kHz（实测 1–3 kHz 能量占比 0.8% vs 目标音色 3.8%），加上 22.05kHz HiFi-GAN 声码器重合成，产生闷/电音感
+  - 播放器原来用线性插值把 22.05k 重采样到 48k，高频衰减 + 镜像失真
+  - 顺带发现 Piper 中文 espeak-ng 提示 `Full dictionary is not installed for 'cmn'`，转写回环有错字（“测试以下本”）
+- 已改：
+  - `resample.rs` 新增 `resample_sinc_fast`（32 瓣 Blackman-sinc 查表，与 128 瓣参考误差 <0.2%），`player.rs` 播放改用该函数
+  - `clone.rs`：VoiceProfile 增加 `spectrum`（参考音频 4 频段能量占比，serde default 兼容旧档案）；`finish_output` 按目标频谱用 4 段 peaking EQ 补偿（-6~+9 dB）并按 RMS 0.13 归一化（峰值 ≤0.95）
+  - 旧音色档案没有 spectrum，需重新录入一次才启用频谱补偿
+- 待办/可选：当前基础音色仍是系统 TTS，根本自然度受限于 OpenVoice 音色转换；要彻底去电音需换真正的神经零样本 TTS/克隆模型（CosyVoice2-0.5B / Qwen3-TTS-0.6B / sherpa-onnx ZipVoice 等）

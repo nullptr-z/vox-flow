@@ -51,7 +51,10 @@
             resample_sinc(&src_mono, src_rate, SR)
         };
         let t2 = Instant::now();
-        let wav = engine.convert(&src_pcm, &tgt_se).expect("convert");
+        let tgt_spectrum = spectral_balance(&ref_pcm).expect("target spectrum");
+        let wav = engine
+            .convert(&src_pcm, &tgt_se, Some(&tgt_spectrum))
+            .expect("convert");
         println!(
             "convert {:.2}s audio in {:.2}s",
             src_pcm.len() as f32 / SR as f32,

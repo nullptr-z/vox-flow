@@ -34,6 +34,10 @@ pub struct VoiceProfile {
     pub name: String,
     pub created_at: u64,
     pub embedding: Vec<f32>,
+    /// Long-term energy fractions of the reference voice in [`EQ_BANDS`], used to
+    /// compensate the tone converter's spectral tilt. Empty for older profiles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spectrum: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -212,7 +216,13 @@ impl Engine {
     }
 
     /// Re-voice `src_pcm` (22.05 kHz mono f32) with the enrolled speaker embedding.
-    pub fn convert(&mut self, src_pcm: &[f32], tgt_embedding: &[f32]) -> Result<Vec<f32>, String> {
+    /// `tgt_spectrum` is the optional reference spectral balance from the profile.
+    pub fn convert(
+        &mut self,
+        src_pcm: &[f32],
+        tgt_embedding: &[f32],
+        tgt_spectrum: Option<&[f32]>,
+    ) -> Result<Vec<f32>, String> {
         if tgt_embedding.len() != EMBED_DIM {
             return Err("音色特征维度错误".to_string());
         }
@@ -250,7 +260,7 @@ impl Engine {
         let (_, data) = wav
             .try_extract_tensor::<f32>()
             .map_err(|e| format!("读取合成音频失败: {e}"))?;
-        Ok(data.to_vec())
+        Ok(finish_output(data.to_vec(), tgt_spectrum))
     }
 }
 
@@ -338,6 +348,7 @@ fn save_profile(
     if embedding.iter().any(|v| !v.is_finite()) {
         return Err("提取出的音色特征无效".to_string());
     }
+    let spectrum = spectral_balance(pcm).unwrap_or_default();
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -355,6 +366,7 @@ fn save_profile(
         name,
         created_at: now,
         embedding,
+        spectrum,
     };
     let path = voices_dir(app)?.join(format!("{id}.json"));
     let json = serde_json::to_string(&profile).map_err(|e| format!("序列化音色失败: {e}"))?;
@@ -363,6 +375,113 @@ fn save_profile(
 }
 
 pub use crate::resample::resample_sinc;
+
+/// Spectral bands (Hz) used for output tilt compensation.
+const EQ_BANDS: [(f32, f32); 4] = [
+    (300.0, 1000.0),
+    (1000.0, 3000.0),
+    (3000.0, 6000.0),
+    (6000.0, 9000.0),
+];
+const EQ_GAIN_MIN_DB: f32 = -6.0;
+const EQ_GAIN_MAX_DB: f32 = 9.0;
+const TARGET_RMS: f32 = 0.13;
+const MAX_PEAK: f32 = 0.95;
+
+/// Fraction of total spectral energy in each [`EQ_BANDS`] band.
+fn spectral_balance(wav: &[f32]) -> Result<Vec<f32>, String> {
+    let (mags, frames) = spectrogram(wav)?;
+    let bin_hz = SR as f32 / N_FFT as f32;
+    let total: f64 = mags.iter().map(|m| *m as f64 * *m as f64).sum();
+    let mut out = Vec::with_capacity(EQ_BANDS.len());
+    for (lo, hi) in EQ_BANDS {
+        let k0 = (lo / bin_hz).ceil() as usize;
+        let k1 = ((hi / bin_hz).floor() as usize).min(BINS - 1);
+        let mut energy = 0f64;
+        for t in 0..frames {
+            let row = &mags[t * BINS..(t + 1) * BINS];
+            for m in &row[k0..=k1] {
+                let v = *m as f64;
+                energy += v * v;
+            }
+        }
+        out.push(if total > 0.0 {
+            (energy / total) as f32
+        } else {
+            0.0
+        });
+    }
+    Ok(out)
+}
+
+/// RBJ peaking EQ applied in place.
+fn apply_peaking_eq(wav: &mut [f32], freq: f32, q: f32, gain_db: f32) {
+    if gain_db.abs() < 0.1 || freq <= 0.0 || freq >= SR as f32 * 0.49 {
+        return;
+    }
+    let a = 10f32.powf(gain_db / 40.0);
+    let w0 = 2.0 * std::f32::consts::PI * freq / SR as f32;
+    let alpha = w0.sin() / (2.0 * q);
+    let cos_w0 = w0.cos();
+    let norm = 1.0 + alpha / a;
+    let b0 = (1.0 + alpha * a) / norm;
+    let b1 = (-2.0 * cos_w0) / norm;
+    let b2 = (1.0 - alpha * a) / norm;
+    let a1 = (-2.0 * cos_w0) / norm;
+    let a2 = (1.0 - alpha / a) / norm;
+
+    let (mut x1, mut x2, mut y1, mut y2) = (0f32, 0f32, 0f32, 0f32);
+    for s in wav.iter_mut() {
+        let x0 = *s;
+        let y0 = b0 * x0 + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1;
+        x1 = x0;
+        y2 = y1;
+        y1 = y0;
+        *s = y0;
+    }
+}
+
+/// Output polish for converted speech.
+///
+/// OpenVoice V2's vocoder can shift the long-term spectrum well away from the
+/// enrolled voice (typically losing several dB in the 1–6 kHz range), which makes
+/// the result sound muffled/boxy and "electronic". If the profile carries the
+/// reference spectral balance, match it with a gentle multi-band EQ; then
+/// normalise the peak so cloned speech is as loud as the base TTS output.
+fn finish_output(mut wav: Vec<f32>, tgt_spectrum: Option<&[f32]>) -> Vec<f32> {
+    if wav.is_empty() {
+        return wav;
+    }
+    if let Some(target) = tgt_spectrum {
+        if target.len() == EQ_BANDS.len() {
+            if let Ok(current) = spectral_balance(&wav) {
+                for (i, (lo, hi)) in EQ_BANDS.iter().enumerate() {
+                    if target[i] > 0.0 && current[i] > 0.0 {
+                        let gain_db = (10.0 * (target[i] / current[i]).log10())
+                            .clamp(EQ_GAIN_MIN_DB, EQ_GAIN_MAX_DB);
+                        let center = (*lo * *hi).sqrt();
+                        let q = center / (*hi - *lo);
+                        apply_peaking_eq(&mut wav, center, q, gain_db);
+                    }
+                }
+            }
+        }
+    }
+
+    let rms = (wav.iter().map(|s| s * s).sum::<f32>() / wav.len() as f32).sqrt();
+    if rms > 1e-4 && rms.is_finite() {
+        let mut gain = TARGET_RMS / rms;
+        let peak = wav.iter().fold(0f32, |m, s| m.max(s.abs()));
+        if peak * gain > MAX_PEAK {
+            gain = MAX_PEAK / peak;
+        }
+        for s in wav.iter_mut() {
+            *s *= gain;
+        }
+    }
+    wav
+}
 
 /// Short-time Fourier magnitude spectrogram matching OpenVoice's
 /// `spectrogram_torch(center=False)` (reflect pad 384, periodic Hann 1024, hop 256).
