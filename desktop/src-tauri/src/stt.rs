@@ -250,18 +250,26 @@ pub fn transcribe_with_ctx(
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
-    // Cap at 4 threads: 8 threads on a 16-thread CPU saturates half the machine
-    // for the whole transcription, which users perceive as the app hogging CPU.
-    let threads = std::thread::available_parallelism()
-        .map(|n| (n.get() as i32).clamp(2, 4))
+    // SMT siblings share the same execution units, so whisper scales best up
+    // to the number of physical cores (half of the logical processors).
+    let logical = std::thread::available_parallelism()
+        .map(|n| n.get() as i32)
         .unwrap_or(4);
+    let threads = (logical / 2).clamp(2, 8);
     params.set_n_threads(threads);
+    // By default whisper encodes a padded 30s window (1500 positions) no matter
+    // how short the clip is. 1500 positions = 30s, i.e. 50 positions per second,
+    // so trim the encoder to the clip length plus a 1.28s safety margin. This
+    // is the same knob as whisper.cpp's `--audio-context/-ac` flag.
+    let needed = (duration * 50.0).ceil() as i32 + 64;
+    let audio_ctx = (((needed.clamp(64, 1500) + 31) / 32) * 32).min(1500);
+    params.set_audio_ctx(audio_ctx);
     if is_zh {
         params.set_initial_prompt(ZH_INITIAL_PROMPT);
     }
 
     crate::diag::log(&format!(
-        "transcribe start: lang={language} duration={duration:.2}s samples={} threads={threads}",
+        "transcribe start: lang={language} duration={duration:.2}s samples={} threads={threads}/{logical} audio_ctx={audio_ctx}",
         samples.len()
     ));
     let started = std::time::Instant::now();
