@@ -419,9 +419,12 @@ async function loadCorpusStatus() {
   await loadCorpusFiles();
   try {
     const available = await invoke("system_capture_available");
+    const onWindows = /Windows/i.test(navigator.userAgent || "");
     $("corpusNote").textContent = available
-      ? "从当前输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。首次使用请允许「录制系统音频」权限（macOS 14.2+）。"
-      : "当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ 支持）；可安装虚拟声卡后通过录音设备使用。";
+      ? onWindows
+        ? "从当前默认输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。"
+        : "从当前输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。首次使用请允许「录制系统音频」权限（macOS 14.2+）。"
+      : "当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ 与 Windows 支持）；可安装虚拟声卡后通过录音设备使用。";
   } catch (_) {}
 }
 

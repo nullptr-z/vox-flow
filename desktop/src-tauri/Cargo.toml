@@ -38,3 +38,4 @@ libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 whisper-rs = "0.16"
+wasapi = "0.28"

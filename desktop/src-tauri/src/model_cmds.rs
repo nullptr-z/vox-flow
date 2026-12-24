@@ -149,19 +149,26 @@ pub fn stop_corpus_recording(
         let (samples, rate) = active.capture.stop()?;
         let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
         if samples.is_empty() || peak < 1e-4 {
-            let opened = crate::capture::open_permission_settings();
-            if !crate::capture::is_bundled_app() {
+            #[cfg(target_os = "macos")]
+            {
+                let opened = crate::capture::open_permission_settings();
+                if !crate::capture::is_bundled_app() {
+                    return Err(if opened {
+                        "没有收录到声音：当前为开发模式运行，系统权限归属于终端/编辑器；请允许终端录制系统音频，或改用打包后的 vox-flow.app".to_string()
+                    } else {
+                        "没有收录到声音：当前为开发模式运行，请在系统设置中允许终端/编辑器录制系统音频，或改用打包后的 vox-flow.app".to_string()
+                    });
+                }
                 return Err(if opened {
-                    "没有收录到声音：当前为开发模式运行，系统权限归属于终端/编辑器；请允许终端录制系统音频，或改用打包后的 vox-flow.app".to_string()
+                    "没有收录到声音：已打开系统权限设置页面，请允许「录制系统音频」权限后重试，并在播放声音时收录".to_string()
                 } else {
-                    "没有收录到声音：当前为开发模式运行，请在系统设置中允许终端/编辑器录制系统音频，或改用打包后的 vox-flow.app".to_string()
+                    "没有收录到声音：请确认已允许录制系统音频权限，并在播放声音时收录".to_string()
                 });
             }
-            return Err(if opened {
-                "没有收录到声音：已打开系统权限设置页面，请允许「录制系统音频」权限后重试，并在播放声音时收录".to_string()
-            } else {
-                "没有收录到声音：请确认已允许录制系统音频权限，并在播放声音时收录".to_string()
-            });
+            #[cfg(not(target_os = "macos"))]
+            {
+                return Err("没有收录到声音：请确认系统正在播放声音后重试".to_string());
+            }
         }
         crate::corpus::save_recording(&app, &samples, rate)
     })();

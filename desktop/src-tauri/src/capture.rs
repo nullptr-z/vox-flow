@@ -3,8 +3,9 @@
 //!
 //! On macOS 14.2+ this uses a CoreAudio process tap (CATapDescription) with a
 //! global mono mixdown, so WeChat voice messages can be recorded even though
-//! WeChat does not offer an export function. Other platforms currently return
-//! an explanatory error.
+//! WeChat does not offer an export function. On Windows it uses WASAPI loopback
+//! capture on the default render endpoint. Other platforms return an
+//! explanatory error.
 
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
@@ -45,7 +46,7 @@ pub fn is_bundled_app() -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
     use super::Capture;
 
@@ -54,7 +55,7 @@ mod platform {
     }
 
     pub fn start() -> Result<Capture, String> {
-        Err("当前系统暂不支持直接收录输出设备音频（macOS 14.2+ 支持）".to_string())
+        Err("当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ / Windows 支持）".to_string())
     }
 
     pub fn open_permission_settings() -> bool {
@@ -479,6 +480,213 @@ mod platform {
                 .map(|g| g.clone())
                 .map_err(|_| "读取系统音频缓存失败".to_string())?;
             Ok((samples, sample_rate))
+        });
+
+        match ready_rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(Capture { stop_tx, handle }),
+            Ok(Err(e)) => {
+                let _ = handle.join();
+                Err(e)
+            }
+            Err(_) => Err("系统音频收录启动超时".to_string()),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod platform {
+    use super::Capture;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use wasapi::{
+        DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat,
+    };
+
+    pub fn available() -> bool {
+        true
+    }
+
+    pub fn open_permission_settings() -> bool {
+        // Windows loopback capture does not require a privacy permission.
+        false
+    }
+
+    #[derive(Clone, Copy)]
+    enum SampleFormat {
+        F32,
+        F64,
+        I16,
+        I24,
+        I32,
+        U8,
+    }
+
+    impl SampleFormat {
+        fn detect(format: &WaveFormat) -> Result<Self, String> {
+            let bits = format.get_bitspersample() as usize;
+            match (format.get_subformat(), bits) {
+                (Ok(SampleType::Float), 32) => Ok(Self::F32),
+                (Ok(SampleType::Float), 64) => Ok(Self::F64),
+                (Ok(SampleType::Int), 8) => Ok(Self::U8),
+                (Ok(SampleType::Int), 16) => Ok(Self::I16),
+                (Ok(SampleType::Int), 24) => Ok(Self::I24),
+                (Ok(SampleType::Int), 32) => Ok(Self::I32),
+                (Ok(kind), bits) => Err(format!(
+                    "不支持的输出音频采样格式（{kind:?} {bits} 位）"
+                )),
+                (Err(e), _) => Err(format!("不支持的输出音频格式: {e}")),
+            }
+        }
+
+        fn bytes_per_sample(self) -> usize {
+            match self {
+                Self::F32 | Self::I32 => 4,
+                Self::F64 => 8,
+                Self::I16 => 2,
+                Self::I24 => 3,
+                Self::U8 => 1,
+            }
+        }
+
+        fn decode(self, bytes: &[u8]) -> f32 {
+            match self {
+                Self::F32 => f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+                Self::F64 => f64::from_le_bytes([
+                    bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                ]) as f32,
+                Self::I16 => i16::from_le_bytes([bytes[0], bytes[1]]) as f32 / 32768.0,
+                Self::I24 => {
+                    let v =
+                        (bytes[0] as i32) | ((bytes[1] as i32) << 8) | ((bytes[2] as i32) << 16);
+                    let v = if v & 0x80_0000 != 0 {
+                        v | !0xff_ffff
+                    } else {
+                        v
+                    };
+                    v as f32 / 8_388_608.0
+                }
+                Self::I32 => {
+                    i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f32
+                        / 2_147_483_648.0
+                }
+                Self::U8 => (bytes[0] as f32 - 128.0) / 128.0,
+            }
+        }
+    }
+
+    fn run_capture(
+        ready_tx: mpsc::Sender<Result<(), String>>,
+        stop_rx: mpsc::Receiver<()>,
+    ) -> Result<(Vec<f32>, u32), String> {
+        let mut ready_sent = false;
+        let result = (|| -> Result<(Vec<f32>, u32), String> {
+            let enumerator = DeviceEnumerator::new()
+                .map_err(|e| format!("初始化系统音频设备枚举失败: {e}"))?;
+            let device = enumerator
+                .get_default_device(Direction::Render)
+                .map_err(|e| format!("找不到默认音频输出设备: {e}"))?;
+            let mut audio_client = device
+                .get_iaudioclient()
+                .map_err(|e| format!("打开音频输出设备失败: {e}"))?;
+
+            let format = audio_client
+                .get_mixformat()
+                .map_err(|e| format!("读取输出音频格式失败: {e}"))?;
+            let sample_format = SampleFormat::detect(&format)?;
+            let sample_rate = format.get_samplespersec();
+            let channels = format.get_nchannels().max(1) as usize;
+            let block_align = format.get_blockalign() as usize;
+            let sample_bytes = sample_format.bytes_per_sample();
+            if sample_rate == 0 || block_align < channels * sample_bytes {
+                return Err("输出音频格式无效".to_string());
+            }
+
+            let mode = StreamMode::PollingShared {
+                autoconvert: false,
+                // Generous buffer so polling every 10 ms never falls behind.
+                buffer_duration_hns: 2_000_000,
+            };
+            // The endpoint is a render device; passing Capture selects WASAPI
+            // loopback mode so we record what the system is playing.
+            audio_client
+                .initialize_client(&format, Direction::Capture, mode, None)
+                .map_err(|e| format!("初始化系统输出收录失败: {e}"))?;
+
+            let capture_client = audio_client
+                .get_audiocaptureclient()
+                .map_err(|e| format!("获取系统输出捕获接口失败: {e}"))?;
+            let buffer_frames = audio_client
+                .get_buffer_size()
+                .map_err(|e| format!("读取系统音频缓冲区大小失败: {e}"))?;
+            let mut buf = vec![0u8; buffer_frames as usize * block_align];
+
+            audio_client
+                .start_stream()
+                .map_err(|e| format!("启动系统输出收录失败: {e}"))?;
+            let _ = ready_tx.send(Ok(()));
+            ready_sent = true;
+
+            let mut samples: Vec<f32> = Vec::new();
+            loop {
+                loop {
+                    let next = capture_client
+                        .get_next_packet_size()
+                        .map_err(|e| format!("读取系统音频数据包失败: {e}"))?;
+                    let Some(frames) = next else { break };
+                    if frames == 0 {
+                        break;
+                    }
+                    let (got, _info) = capture_client
+                        .read_from_device(&mut buf)
+                        .map_err(|e| format!("读取系统音频数据失败: {e}"))?;
+                    let count = got as usize;
+                    if count == 0 {
+                        continue;
+                    }
+                    samples.reserve(count);
+                    for frame in 0..count {
+                        let base = frame * block_align;
+                        let mut sum = 0.0f32;
+                        for ch in 0..channels {
+                            let off = base + ch * sample_bytes;
+                            sum += sample_format.decode(&buf[off..off + sample_bytes]);
+                        }
+                        samples.push(sum / channels as f32);
+                    }
+                }
+                match stop_rx.recv_timeout(Duration::from_millis(10)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+            let _ = audio_client.stop_stream();
+            Ok((samples, sample_rate))
+        })();
+
+        if !ready_sent {
+            if let Err(e) = &result {
+                let _ = ready_tx.send(Err(e.clone()));
+            }
+        }
+        result
+    }
+
+    pub fn start() -> Result<Capture, String> {
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+
+        let handle = std::thread::spawn(move || -> Result<(Vec<f32>, u32), String> {
+            if let Err(e) = wasapi::initialize_mta().ok() {
+                let msg = format!("初始化系统音频 COM 失败: {e}");
+                let _ = ready_tx.send(Err(msg.clone()));
+                return Err(msg);
+            }
+            let result = run_capture(ready_tx, stop_rx);
+            unsafe {
+                wasapi::deinitialize();
+            }
+            result
         });
 
         match ready_rx.recv_timeout(Duration::from_secs(10)) {

@@ -21,7 +21,7 @@
 - **开关**：`自动复制`、`自动播放`、`输出到麦克风`、`悬浮窗`，设置持久化到应用配置目录
 - **设置界面**（右上角齿轮）：快捷键、悬浮窗、输出到麦克风、模型文件下载、可选 Piper 语音模型、克隆音源收录统一收纳在设置中，主界面保持简洁
 - **模型按需下载**：安装包不再内置模型文件。首次使用请在「设置 → 模型文件」中一键下载，默认勾选必需项（Whisper 语音识别模型 + OpenVoice 音色克隆模型）；Piper TTS 为可选项，不安装时默认使用系统语音（macOS `say` / Windows SAPI）
-- **克隆音源收录**：从当前输出设备（包括耳机）收录系统正在播放的声音（macOS 14.2+，首次需允许「录制系统音频」权限），用于保存微信语音等无法导出的语音作为音色克隆语料；可试听、删除、勾选多段并合并录入为一个音色
+- **克隆音源收录**：从当前输出设备（包括耳机）收录系统正在播放的声音（macOS 14.2+，首次需允许「录制系统音频」权限；Windows 使用 WASAPI loopback 无需额外授权），用于保存微信语音等无法导出的语音作为音色克隆语料；可试听、删除、勾选多段并合并录入为一个音色
 - **后台常驻**：关闭窗口只隐藏到托盘，托盘菜单可显示窗口 / 触发录音 / 退出
 
 > 使用「输出到麦克风设备」前需先安装虚拟音频设备（macOS：BlackHole；Windows：VB-Cable），并在设置里选择该设备；否则会从系统默认扬声器播放。
@@ -41,7 +41,7 @@ desktop/
     ├── src/ui_cmds.rs     # 窗口、设置、剪贴板、音色档案命令
     ├── src/model_cmds.rs  # 模型下载、Piper 管理、克隆语源收录命令
     ├── src/models.rs      # 模型路径发现与按需下载（镜像回退、进度、SHA256 校验）
-    ├── src/capture.rs     # 系统输出收录（macOS 14.2+ CoreAudio Process Tap）
+    ├── src/capture.rs     # 系统输出收录（macOS 14.2+ CoreAudio Process Tap / Windows WASAPI loopback）
     ├── src/corpus.rs      # 克隆语料 WAV 列表/保存/删除
     ├── src/stt.rs         # symphonia 解码 + whisper-rs 转写 + 简繁转换
     ├── src/recorder.rs    # cpal 麦克风录音
@@ -90,4 +90,4 @@ Tauri 不支持从 macOS 交叉编译 Windows，需要推送到 GitHub 后用 `w
 - whisper.cpp：MIT；Whisper 模型权重：MIT；ggml-medium-q5_0 来自 `ggerganov/whisper.cpp`
 - OpenVoice V2：MIT；ONNX 导出（fp16，`converter.onnx` + `ref_encoder.onnx`）来自 `moonbox-dev/OpenVoiceV2-ONNX`
 - 使用系统自带语音（macOS `say` / Windows SAPI）作为基础发音，无需额外大型 TTS/克隆模型；Piper ONNX 为可选模型
-- 系统输出收录依赖 macOS 14.2+ 的 CoreAudio Process Tap，需要用户授权「录制系统音频」；其他系统暂不支持直接收录输出设备
+- 系统输出收录在 macOS 14.2+ 使用 CoreAudio Process Tap（需要用户授权「录制系统音频」），在 Windows 使用 WASAPI loopback（无需额外授权）；其他系统暂不支持直接收录输出设备
