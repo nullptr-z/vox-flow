@@ -245,11 +245,14 @@ pub(crate) fn curl_download(
         .spawn()
         .map_err(|e| format!("启动下载失败: {e}"))?;
 
+    let expected_this = total.saturating_sub(done_before);
     let mut last_percent = 101u32;
     let mut last_emit = Instant::now() - Duration::from_secs(1);
     let mut last_len = 0u64;
     let mut last_time = Instant::now();
     let mut speed_ema = 0f64;
+    let mut last_seen_len = 0u64;
+    let mut last_growth = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -270,6 +273,29 @@ pub(crate) fn curl_download(
             Ok(None) => {
                 let now = Instant::now();
                 let len = dest.metadata().map(|m| m.len()).unwrap_or(0);
+                if len != last_seen_len {
+                    last_seen_len = len;
+                    last_growth = now;
+                }
+                // Some mirrors deliver all bytes but keep the connection open,
+                // leaving curl waiting forever after the file is complete.
+                if expected_this > 0
+                    && len >= expected_this
+                    && now.duration_since(last_growth) >= Duration::from_secs(3)
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                // Abort truly stalled transfers so the mirror fallback can run.
+                if expected_this > 0
+                    && len < expected_this
+                    && now.duration_since(last_growth) >= Duration::from_secs(60)
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("下载停滞超时: {label}"));
+                }
                 let dt = now.duration_since(last_time).as_secs_f64();
                 if dt >= 0.2 {
                     let inst = len.saturating_sub(last_len) as f64 / dt;
