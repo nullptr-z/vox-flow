@@ -32,6 +32,12 @@ jobs:
         working-directory: desktop
         run: npm ci
 
+      - name: Patch espeak-ng headers for MSVC
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fetch --locked
+          python ../../.github/scripts/patch_espeak_msvc.py
+
       - name: Build Tauri app (NSIS installer)
         working-directory: desktop
         env:
