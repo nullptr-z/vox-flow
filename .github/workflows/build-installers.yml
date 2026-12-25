@@ -116,6 +116,13 @@ jobs:
     env:
       # build.rs builds qwentts.cpp as a universal (arm64 + x86_64) shared library.
       VOX_FLOW_MACOS_UNIVERSAL: "1"
+      # espeak-ng's compiledata.c stores paths in fixed buffers sized from
+      # N_PATH_HOME (160), so the deep runner workspace path
+      # (.../vox-flow/vox-flow/desktop/src-tauri/target/aarch64-apple-darwin/
+      # release/build/...) truncates phsource filenames and fails the phoneme
+      # compile with "Bad vowel file" / "Unsupported spectral file format".
+      # Keep the build tree short, same idea as CARGO_TARGET_DIR on Windows.
+      CARGO_TARGET_DIR: /tmp/t
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,7 +155,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: vox-flow-macos
-          path: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: /tmp/t/universal-apple-darwin/release/bundle/dmg/*.dmg
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
