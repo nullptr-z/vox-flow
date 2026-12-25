@@ -337,3 +337,14 @@
   - `player::play_file` 解码后增益，旧的安静语料试听也变得正常响亮（`play_stream` 流式朗读不改）；
   - `clone::load_reference_clip` 裁剪静音后增益，录入的参考音频统一到正常电平，有利于克隆。
 - 未在本机编译/实测（Linux 仅改代码）；已加 `loudness` 单测 3 项，待 Windows CI 构建 & 真机确认。
+
+## 2026-12-25 设置持久化排查与加固（引擎参数微调）
+
+- 审计：`Settings` 共 25 个字段（含 qwen3_temperature/repetition_penalty/subtalker_temperature/icl、zipvoice_speed/guidance、clone_engine、各设备/热词/开关）均在 `settings.rs` 定义并序列化到 `app_config_dir/settings.json`；前端 `renderSettings` / `patchSettings` 读写的键名与后端完全对应，无遗漏字段。
+- 发现的隐患 & 修复：
+  - 保存失败被吞：`save_settings` 原先只 `eprintln!`（Windows release 是 GUI 子系统，看不到）且仍返回 Ok，界面以为保存成功、实际只在内存生效，重启即丢。改为 `settings::save` 失败时写 diag 日志并返回错误，前端回滚并显示错误；快捷键注册失败时回滚磁盘设置。
+  - 非原子写：`std::fs::write` 直接覆盖，写一半崩溃会留下损坏的 JSON，下次启动解析失败会静默回退全默认。改为写 `settings.json.tmp` 再 `rename` 原子替换；加载解析失败时记日志并把原文件备份为 `settings.json.corrupt`。
+  - 前端保存乱序：`patchSettings` 每次发整份快照且并发 invoke 可能后发先至（旧快照覆盖新值）。改为 Promise 队列串行保存 + 版本号防止旧响应回写；`renderSettings` 异常不再阻断保存。
+  - 滑杆只在 `change`（松手）时保存；改为拖动时 `input` 300ms 防抖保存 + 松手 `change` 立即保存。自定义热词 textarea 也加 500ms 防抖 `input` 保存（原先只在失焦 change 保存，直接关窗会丢）。
+  - 新增 diag 日志：启动 `settings loaded: clone_engine=… qwen3=(…) zipvoice=(…)`，每次保存 `settings saved: …`，便于下次从 `voxflow.log` 直接确认。
+- 状态：`settings.rs` / `ui_cmds.rs` / `core.js` / `app.js` 改动在工作区未提交（v0.1.20 已打 tag 推送，不含本次修复）；`node --check` 通过，Rust 未在本机编译。

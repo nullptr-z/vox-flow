@@ -237,14 +237,47 @@ fn settings_path(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn load(app: &AppHandle) -> Settings {
-    let mut settings: Settings = settings_path(app)
+    let path = settings_path(app);
+    let mut settings = match path
+        .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    {
+        Some(text) => match serde_json::from_str::<Settings>(&text) {
+            Ok(s) => s,
+            Err(e) => {
+                // Do not silently drop every setting when one field is bad:
+                // keep a copy of the unreadable file for recovery and log why.
+                crate::diag::log(&format!(
+                    "settings parse failed: {e}; falling back to defaults"
+                ));
+                if let Some(p) = &path {
+                    let backup = p.with_extension("json.corrupt");
+                    if std::fs::copy(p, &backup).is_ok() {
+                        crate::diag::log(&format!(
+                            "settings backup written: {}",
+                            backup.display()
+                        ));
+                    }
+                }
+                Settings::default()
+            }
+        },
+        None => Settings::default(),
+    };
     settings.normalize();
     if sanitize_devices(&mut settings) {
         let _ = save(app, &settings);
     }
+    crate::diag::log(&format!(
+        "settings loaded: clone_engine={} qwen3=({:.2},{:.2},{:.2},icl={}) zipvoice=({:.2},{:.2})",
+        settings.clone_engine,
+        settings.qwen3_temperature,
+        settings.qwen3_repetition_penalty,
+        settings.qwen3_subtalker_temperature,
+        settings.qwen3_icl,
+        settings.zipvoice_speed,
+        settings.zipvoice_guidance
+    ));
     settings
 }
 
@@ -274,8 +307,32 @@ fn sanitize_devices(settings: &mut Settings) -> bool {
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let path = settings_path(app).ok_or_else(|| "无法获取配置目录".to_string())?;
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| {
+            let msg = format!("创建配置目录失败: {e}");
+            crate::diag::log(&format!("settings save failed: {msg}"));
+            msg
+        })?;
     }
-    let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| format!("写入设置失败: {e}"))
+    let json = serde_json::to_string_pretty(settings).map_err(|e| {
+        let msg = format!("序列化设置失败: {e}");
+        crate::diag::log(&format!("settings save failed: {msg}"));
+        msg
+    })?;
+    // Write to a temp file and rename over settings.json (atomic replace) so a
+    // crash or power loss mid-write cannot leave a truncated, unreadable file
+    // that would reset every setting on the next launch.
+    let tmp = path.with_extension("json.tmp");
+    if let Err(e) = std::fs::write(&tmp, &json) {
+        let msg = format!("写入设置失败: {e}");
+        crate::diag::log(&format!("settings save failed: {msg}"));
+        let _ = std::fs::remove_file(&tmp);
+        return Err(msg);
+    }
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let msg = format!("保存设置失败: {e}");
+        crate::diag::log(&format!("settings save failed: {msg}"));
+        let _ = std::fs::remove_file(&tmp);
+        return Err(msg);
+    }
+    Ok(())
 }

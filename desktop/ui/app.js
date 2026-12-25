@@ -552,7 +552,20 @@ async function init() {
     });
   }
   if ($("customHotwords")) {
+    let hotwordTimer = null;
+    $("customHotwords").addEventListener("input", (e) => {
+      const value = e.target.value;
+      if (hotwordTimer) clearTimeout(hotwordTimer);
+      hotwordTimer = setTimeout(() => {
+        hotwordTimer = null;
+        patchSettings({ custom_hotwords: parseCustomHotwords(value) });
+      }, 500);
+    });
     $("customHotwords").addEventListener("change", (e) => {
+      if (hotwordTimer) {
+        clearTimeout(hotwordTimer);
+        hotwordTimer = null;
+      }
       patchSettings({ custom_hotwords: parseCustomHotwords(e.target.value) });
     });
   }
@@ -592,39 +605,62 @@ async function init() {
       setStatus(`克隆引擎已切换为 ${engine === "zipvoice" ? "ZipVoice" : "Qwen3-TTS"}`, "ok");
     });
   });
-  if ($("zipvoiceSpeed")) {
-    $("zipvoiceSpeed").addEventListener("input", (e) => {
-      if ($("zipvoiceSpeedValue")) {
-        $("zipvoiceSpeedValue").textContent = `${Number(e.target.value).toFixed(2)}×`;
-      }
-    });
-    $("zipvoiceSpeed").addEventListener("change", (e) =>
-      patchSettings({ zipvoice_speed: Number(e.target.value) })
-    );
-  }
-  if ($("zipvoiceGuidance")) {
-    $("zipvoiceGuidance").addEventListener("input", (e) => {
-      if ($("zipvoiceGuidanceValue")) {
-        $("zipvoiceGuidanceValue").textContent = Number(e.target.value).toFixed(2);
-      }
-    });
-    $("zipvoiceGuidance").addEventListener("change", (e) =>
-      patchSettings({ zipvoice_guidance: Number(e.target.value) })
-    );
-  }
-  const wireQwenSlider = (id, valueId, field) => {
+  // Range sliders: update the value label while dragging, save immediately on
+  // release (`change`) and also save on a short debounce while dragging so a
+  // tuning change is persisted even if `change` is never delivered.
+  const wireSlider = (id, valueId, field, formatValue) => {
     const el = $(id);
     if (!el) return;
+    let timer = null;
+    const show = (v) => {
+      if ($(valueId)) $(valueId).textContent = formatValue(v);
+    };
     el.addEventListener("input", (e) => {
-      if ($(valueId)) $(valueId).textContent = Number(e.target.value).toFixed(2);
+      const v = Number(e.target.value);
+      show(v);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        patchSettings({ [field]: v });
+      }, 300);
     });
-    el.addEventListener("change", (e) =>
-      patchSettings({ [field]: Number(e.target.value) })
-    );
+    el.addEventListener("change", (e) => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      const v = Number(e.target.value);
+      show(v);
+      patchSettings({ [field]: v });
+    });
   };
-  wireQwenSlider("qwen3Subtalker", "qwen3SubtalkerValue", "qwen3_subtalker_temperature");
-  wireQwenSlider("qwen3Temperature", "qwen3TemperatureValue", "qwen3_temperature");
-  wireQwenSlider("qwen3RepPenalty", "qwen3RepPenaltyValue", "qwen3_repetition_penalty");
+  wireSlider(
+    "zipvoiceSpeed",
+    "zipvoiceSpeedValue",
+    "zipvoice_speed",
+    (v) => `${v.toFixed(2)}×`
+  );
+  wireSlider("zipvoiceGuidance", "zipvoiceGuidanceValue", "zipvoice_guidance", (v) =>
+    v.toFixed(2)
+  );
+  wireSlider(
+    "qwen3Subtalker",
+    "qwen3SubtalkerValue",
+    "qwen3_subtalker_temperature",
+    (v) => v.toFixed(2)
+  );
+  wireSlider(
+    "qwen3Temperature",
+    "qwen3TemperatureValue",
+    "qwen3_temperature",
+    (v) => v.toFixed(2)
+  );
+  wireSlider(
+    "qwen3RepPenalty",
+    "qwen3RepPenaltyValue",
+    "qwen3_repetition_penalty",
+    (v) => v.toFixed(2)
+  );
   if ($("qwen3Icl")) {
     $("qwen3Icl").addEventListener("change", (e) =>
       patchSettings({ qwen3_icl: e.target.checked })

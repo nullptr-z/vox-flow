@@ -248,18 +248,40 @@ async function loadSettings() {
   }
 }
 
+let settingsSaveQueue = Promise.resolve();
+let settingsRevision = 0;
+
+function renderSettingsSafe() {
+  try {
+    renderSettings();
+  } catch (e) {
+    console.error("渲染设置失败", e);
+  }
+}
+
 async function patchSettings(patch) {
+  const rev = ++settingsRevision;
   const prev = { ...state.settings };
   state.settings = { ...state.settings, ...patch };
-  renderSettings();
+  renderSettingsSafe();
+  // Send one full snapshot at a time. Concurrent invokes run on a thread pool
+  // and could otherwise finish out of order, letting an older snapshot
+  // overwrite a newer one on disk (e.g. slider drag + another toggle).
+  const snapshot = { ...state.settings };
+  const save = settingsSaveQueue.then(() =>
+    invoke("save_settings", { settings: snapshot })
+  );
+  settingsSaveQueue = save.catch(() => {});
   try {
-    const saved = await invoke("save_settings", { settings: state.settings });
-    if (saved) state.settings = { ...state.settings, ...saved };
-    renderSettings();
+    const saved = await save;
+    if (saved && rev === settingsRevision) {
+      state.settings = { ...state.settings, ...saved };
+    }
+    renderSettingsSafe();
     return true;
   } catch (e) {
-    state.settings = prev;
-    renderSettings();
+    if (rev === settingsRevision) state.settings = prev;
+    renderSettingsSafe();
     setStatus(String(e), "error");
     return false;
   }

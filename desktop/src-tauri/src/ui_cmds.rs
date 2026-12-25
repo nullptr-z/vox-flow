@@ -154,8 +154,27 @@ pub fn save_settings(
         .map_err(|_| "设置状态异常".to_string())?
         .clone();
 
+    // Persist before applying side effects so a failed disk write is reported
+    // to the UI instead of silently keeping the new values only in memory.
+    crate::settings::save(&app, &settings).map_err(|e| format!("保存设置失败: {e}"))?;
+    crate::diag::log(&format!(
+        "settings saved: clone_engine={} qwen3=({:.2},{:.2},{:.2},icl={}) zipvoice=({:.2},{:.2})",
+        settings.clone_engine,
+        settings.qwen3_temperature,
+        settings.qwen3_repetition_penalty,
+        settings.qwen3_subtalker_temperature,
+        settings.qwen3_icl,
+        settings.zipvoice_speed,
+        settings.zipvoice_guidance
+    ));
+
     if settings.hotkey != old.hotkey || settings.send_hotkey != old.send_hotkey {
-        register_shortcuts(&app, &state, &settings, Some(&old))?;
+        if let Err(e) = register_shortcuts(&app, &state, &settings, Some(&old)) {
+            // Restore the previous shortcuts/settings on disk so the saved
+            // state never disagrees with the active shortcuts.
+            let _ = crate::settings::save(&app, &old);
+            return Err(e);
+        }
     }
 
     if settings.floating != old.floating {
@@ -169,9 +188,6 @@ pub fn save_settings(
         }
     }
 
-    if let Err(e) = crate::settings::save(&app, &settings) {
-        eprintln!("保存设置失败: {e}");
-    }
     let listen_output = settings.listen_output;
     *state
         .settings
