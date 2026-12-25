@@ -286,6 +286,23 @@
   margin-bottom: 5px;
 }
 
+.modal-section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 5px;
+}
+
+.modal-section-title-row .modal-section-title {
+  margin-bottom: 0;
+}
+
+.modal-section-title-row .link-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .modal-subtitle {
   font-size: 11.5px;
   font-weight: 600;

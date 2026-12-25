@@ -476,6 +476,13 @@ async function init() {
       setCorpusStatus(String(e), "error");
     }
   });
+  $("voicesOpenBtn").addEventListener("click", async () => {
+    try {
+      await invoke("open_voices_dir");
+    } catch (e) {
+      setVoiceProfileStatus(String(e), "error");
+    }
+  });
   $("sendBtn").addEventListener("click", () => sendToMic());
   $("synthBtn").addEventListener("click", async () => {
     setStatus("正在合成…", "busy");

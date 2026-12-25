@@ -102,7 +102,7 @@ fn model_dir_valid(dir: &Path) -> bool {
         .all(|f| dir.join(f).is_file())
 }
 
-fn voices_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn voices_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()

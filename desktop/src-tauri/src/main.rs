@@ -203,7 +203,8 @@ fn main() {
             delete_corpus_file,
             enroll_voice_from_corpus,
             preview_reference_text,
-            open_corpus_dir
+            open_corpus_dir,
+            open_voices_dir
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

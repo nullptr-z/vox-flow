@@ -262,3 +262,10 @@ pub fn open_corpus_dir(app: AppHandle) -> Result<(), String> {
     crate::tts::reveal(&dir.to_string_lossy());
     Ok(())
 }
+
+#[tauri::command(async)]
+pub fn open_voices_dir(app: AppHandle) -> Result<(), String> {
+    let dir = crate::clone::voices_dir(&app)?;
+    crate::tts::reveal(&dir.to_string_lossy());
+    Ok(())
+}

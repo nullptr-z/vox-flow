@@ -8,7 +8,9 @@
 //! 2. Pinyin-constrained matching against a glossary built from an optional
 //!    downloaded hotword lexicon: a same-length CJK span with the term's
 //!    pinyin and at most two differing characters is replaced with the term
-//!    (`双之哀伤` → `霜之哀伤`, `灰尽使着` → `灰烬使者`).
+//!    (`双之哀伤` → `霜之哀伤`, `灰尽使着` → `灰烬使者`). Custom words and
+//!    common 3-character pack terms also accept one near-pinyin syllable
+//!    (`排面行` → `拍卖行`), under extra guards to avoid false positives.
 //!
 //! No model, no network, no latency to speak of.
 
@@ -16,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use jieba_rs::{Jieba, TokenizeMode};
-use pinyin::ToPinyin;
+use pinyin::{Pinyin, ToPinyin};
 
 /// Exact (wrong, right) replacements. Keep only typos that are not valid
 /// Chinese words on their own; token boundaries guard against accidental
@@ -54,13 +56,23 @@ const EXACT_RULES: &[(&str, &str)] = &[
 /// Longest character span we ever consider for replacement.
 const MAX_SPAN_CHARS: usize = 10;
 
-/// Minimum glossary term length for fuzzy matching. Three-character terms are
-/// too collision-prone against a ~50k-entry lexicon (e.g. 达纳斯 vs. 打纳斯).
+/// Minimum glossary term length for strict pinyin matching. Three-character
+/// terms are too collision-prone against a ~50k-entry lexicon when matched by
+/// full pinyin alone (e.g. 实验时 → 实验室).
 const MIN_GLOSSARY_CHARS: usize = 4;
+
+/// Minimum length for relaxed (custom / common 3-char) terms. Two-character
+/// terms stay excluded even for custom words: too many everyday collisions.
+const RELAXED_MIN_CHARS: usize = 3;
+
+/// Minimum jieba frequency for a 3-character pack term to opt into near-pinyin
+/// correction. Common words like 拍卖行 qualify; rare proper nouns stay out.
+const MIN_COMMON_TERM_FREQ: usize = 10;
 
 /// Maximum number of differing characters allowed when pinyin is identical.
 /// 4+ character pinyin sequences collide vanishingly rarely, so two slips like
-/// 灰尽使着 → 灰烬使者 are safe to accept while 3-character terms stay excluded.
+/// 灰尽使着 → 灰烬使者 are safe to accept while 3-character terms stay excluded
+/// from strict matching.
 const MAX_GLOSSARY_DIFFS: usize = 2;
 
 fn jieba() -> &'static Jieba {
@@ -88,6 +100,59 @@ fn pinyin_key(chars: &[char]) -> Option<String> {
     Some(key)
 }
 
+fn tone_of(p: Pinyin) -> char {
+    p.with_tone_num_end()
+        .chars()
+        .last()
+        .filter(|c| c.is_ascii_digit())
+        .unwrap_or('5')
+}
+
+fn initial_of(plain: &str) -> &str {
+    let end = plain
+        .find(|c: char| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'v'))
+        .unwrap_or(plain.len());
+    &plain[..end]
+}
+
+fn pinyin_edit_distance(a: &str, b: &str) -> usize {
+    let bchars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=bchars.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1; bchars.len() + 1];
+        for (j, cb) in bchars.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur[j + 1] = (prev[j + 1] + 1)
+                .min(cur[j] + 1)
+                .min(prev[j] + cost);
+        }
+        prev = cur;
+    }
+    prev[bchars.len()]
+}
+
+/// Whether two syllables are close enough to be an ASR slip of each other,
+/// e.g. `mai` → `mian` (拍卖行 → 排面行). Requires the same initial consonant,
+/// same tone, and at most two letter edits.
+fn near_syllable(a: Pinyin, b: Pinyin) -> bool {
+    let (pa, pb) = (a.plain(), b.plain());
+    if pa == pb {
+        return false;
+    }
+    if tone_of(a) != tone_of(b) || initial_of(pa) != initial_of(pb) {
+        return false;
+    }
+    if pa.len().abs_diff(pb.len()) > 1 {
+        return false;
+    }
+    pinyin_edit_distance(pa, pb) <= 2
+}
+
+fn is_common_three_char_term(term: &str) -> bool {
+    let jieba = jieba();
+    jieba.has_word(term) && jieba.suggest_freq(term) >= MIN_COMMON_TERM_FREQ
+}
+
 /// An indexed term list for pinyin-constrained fuzzy matching.
 ///
 /// Terms are indexed by their full tone-less primary pinyin sequence. A text
@@ -95,10 +160,22 @@ fn pinyin_key(chars: &[char]) -> Option<String> {
 /// at most `MAX_GLOSSARY_DIFFS` characters differ (which, given equal pinyin,
 /// means they are homophones). This is O(1) lookups even for the ~50k-term
 /// downloaded lexicon.
+///
+/// Two smaller relaxed lists sit alongside the strict index:
+/// - custom words (3+ chars) may match with one near-pinyin syllable, e.g.
+///   `排面行` → `拍卖行`, or with one homophone slip for 3-character terms;
+/// - common 3-character pack terms (present in jieba with a reasonable
+///   frequency) may match with **one** near-pinyin syllable only, never pure
+///   homophones, so everyday phrases like 实验时 are left alone.
+///
+/// Relaxed matching also refuses to rewrite spans that are already known
+/// dictionary words.
 #[derive(Default)]
 pub struct Glossary {
     terms: Vec<String>,
     index: HashMap<String, Vec<usize>>,
+    custom_relaxed: Vec<String>,
+    common_relaxed: Vec<String>,
 }
 
 impl Glossary {
@@ -110,66 +187,166 @@ impl Glossary {
         let mut glossary = Glossary::default();
         let mut seen: HashSet<String> = HashSet::new();
         for raw in terms {
-            let term = raw.as_ref().trim();
-            let len = term.chars().count();
-            if len < MIN_GLOSSARY_CHARS || len > MAX_SPAN_CHARS || !term.chars().all(is_han) {
-                continue;
-            }
-            if !seen.insert(term.to_string()) {
-                continue;
-            }
-            let chars: Vec<char> = term.chars().collect();
-            let Some(key) = pinyin_key(&chars) else {
-                continue;
-            };
-            let idx = glossary.terms.len();
-            glossary.terms.push(term.to_string());
-            glossary.index.entry(key).or_default().push(idx);
+            glossary.add_strict(raw.as_ref(), &mut seen);
         }
         glossary
     }
 
+    /// Build a glossary from downloaded pack terms plus user-defined custom
+    /// words. Pack terms use the strict 4+ char index, plus near-pinyin support
+    /// for common 3-char words; custom words also opt into relaxed matching.
+    pub fn new_mixed<P, C, PS, CS>(pack_terms: P, custom_terms: C) -> Self
+    where
+        P: IntoIterator<Item = PS>,
+        C: IntoIterator<Item = CS>,
+        PS: AsRef<str>,
+        CS: AsRef<str>,
+    {
+        let mut glossary = Glossary::default();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen_common: HashSet<String> = HashSet::new();
+        let mut seen_custom: HashSet<String> = HashSet::new();
+        for raw in pack_terms {
+            let term = raw.as_ref().trim();
+            glossary.add_strict(term, &mut seen);
+            let len = term.chars().count();
+            if len == RELAXED_MIN_CHARS
+                && term.chars().all(is_han)
+                && is_common_three_char_term(term)
+                && seen_common.insert(term.to_string())
+            {
+                glossary.common_relaxed.push(term.to_string());
+            }
+        }
+        for raw in custom_terms {
+            let term = raw.as_ref().trim();
+            let len = term.chars().count();
+            if len < RELAXED_MIN_CHARS || len > MAX_SPAN_CHARS || !term.chars().all(is_han) {
+                continue;
+            }
+            glossary.add_strict(term, &mut seen);
+            if seen_custom.insert(term.to_string()) {
+                glossary.custom_relaxed.push(term.to_string());
+            }
+        }
+        glossary
+    }
+
+    fn add_strict(&mut self, raw: &str, seen: &mut HashSet<String>) {
+        let term = raw.trim();
+        let len = term.chars().count();
+        if len < MIN_GLOSSARY_CHARS || len > MAX_SPAN_CHARS || !term.chars().all(is_han) {
+            return;
+        }
+        if !seen.insert(term.to_string()) {
+            return;
+        }
+        let chars: Vec<char> = term.chars().collect();
+        let Some(key) = pinyin_key(&chars) else {
+            return;
+        };
+        let idx = self.terms.len();
+        self.terms.push(term.to_string());
+        self.index.entry(key).or_default().push(idx);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.terms.is_empty()
+            && self.custom_relaxed.is_empty()
+            && self.common_relaxed.is_empty()
     }
 
     /// If `window` is a same-length, all-CJK near-homophone of a glossary term
     /// (same pinyin, at most a couple of characters differ), return the term.
     pub fn match_window(&self, window: &str) -> Option<&str> {
-        if self.terms.is_empty() {
+        if self.is_empty() {
             return None;
         }
         let wchars: Vec<char> = window.chars().collect();
         let len = wchars.len();
-        if len < MIN_GLOSSARY_CHARS || len > MAX_SPAN_CHARS {
+        if len > MAX_SPAN_CHARS || !wchars.iter().all(|c| is_han(*c)) {
             return None;
         }
-        if !wchars.iter().all(|c| is_han(*c)) {
-            return None;
-        }
-        let key = pinyin_key(&wchars)?;
-        let candidates = self.index.get(&key)?;
-        for &idx in candidates {
-            let term = &self.terms[idx];
-            let tchars: Vec<char> = term.chars().collect();
-            if tchars.len() != len {
-                continue;
-            }
-            let mut diffs = 0usize;
-            for (w, t) in wchars.iter().zip(tchars.iter()) {
-                if w != t {
-                    diffs += 1;
-                    if diffs > MAX_GLOSSARY_DIFFS {
-                        break;
+        if len >= MIN_GLOSSARY_CHARS {
+            if let Some(key) = pinyin_key(&wchars) {
+                if let Some(candidates) = self.index.get(&key) {
+                    for &idx in candidates {
+                        let term = &self.terms[idx];
+                        let tchars: Vec<char> = term.chars().collect();
+                        if tchars.len() != len {
+                            continue;
+                        }
+                        let mut diffs = 0usize;
+                        for (w, t) in wchars.iter().zip(tchars.iter()) {
+                            if w != t {
+                                diffs += 1;
+                                if diffs > MAX_GLOSSARY_DIFFS {
+                                    break;
+                                }
+                            }
+                        }
+                        if diffs >= 1 && diffs <= MAX_GLOSSARY_DIFFS {
+                            return Some(term);
+                        }
                     }
                 }
             }
-            if diffs >= 1 && diffs <= MAX_GLOSSARY_DIFFS {
+        }
+        if len < RELAXED_MIN_CHARS || jieba().has_word(window) {
+            return None;
+        }
+        for term in &self.custom_relaxed {
+            if relaxed_match(&wchars, term, true) {
+                return Some(term);
+            }
+        }
+        for term in &self.common_relaxed {
+            if relaxed_match(&wchars, term, false) {
                 return Some(term);
             }
         }
         None
     }
+}
+
+fn relaxed_match(window: &[char], term: &str, allow_homophone: bool) -> bool {
+    let tchars: Vec<char> = term.chars().collect();
+    if tchars.len() != window.len() {
+        return false;
+    }
+    let mut exact = 0usize;
+    let mut homophone_diffs = 0usize;
+    let mut fuzzy = 0usize;
+    for (w, t) in window.iter().zip(tchars.iter()) {
+        if w == t {
+            exact += 1;
+        }
+        let (Some(pw), Some(pt)) = (w.to_pinyin(), t.to_pinyin()) else {
+            return false;
+        };
+        if pw.plain() == pt.plain() {
+            if w != t {
+                homophone_diffs += 1;
+            }
+        } else {
+            fuzzy += 1;
+            if fuzzy > 1 || !near_syllable(pw, pt) {
+                return false;
+            }
+        }
+    }
+    if exact == 0 {
+        return false;
+    }
+    if fuzzy == 1 {
+        return true;
+    }
+    let max_diffs = if window.len() == RELAXED_MIN_CHARS {
+        1
+    } else {
+        MAX_GLOSSARY_DIFFS
+    };
+    allow_homophone && homophone_diffs >= 1 && homophone_diffs <= max_diffs
 }
 
 fn exact_lookup<'a>(span: &str, rules: &[(&'a str, &'a str)]) -> Option<&'a str> {
@@ -355,6 +532,42 @@ mod tests {
         assert_eq!(
             correct_zh("我拿到双之哀伤了", false, Some(&g)),
             "我拿到霜之哀伤了"
+        );
+    }
+
+    #[test]
+    fn near_pinyin_three_char_for_custom_and_common_pack_terms() {
+        let g = Glossary::new_mixed(["拍卖行", "实验室"], Vec::<String>::new());
+        // 卖 (mai4) → 面 (mian4): same initial and tone, two letter edits.
+        assert_eq!(
+            correct_zh("去排面行看看", false, Some(&g)),
+            "去拍卖行看看"
+        );
+        // Pure homophone collisions must not trigger for pack 3-char terms:
+        // 实验时 / 使用时 share pinyin with 实验室 but are normal phrases.
+        assert_eq!(
+            correct_zh("实验时很小心", false, Some(&g)),
+            "实验时很小心"
+        );
+        assert_eq!(
+            correct_zh("使用时注意安全", false, Some(&g)),
+            "使用时注意安全"
+        );
+        // Custom 3-char words additionally accept a single homophone slip.
+        let custom = Glossary::new_mixed(Vec::<String>::new(), ["巫妖王"]);
+        assert_eq!(
+            correct_zh("乌妖王来了", false, Some(&custom)),
+            "巫妖王来了"
+        );
+    }
+
+    #[test]
+    fn relaxed_matching_skips_known_dictionary_words() {
+        let g = Glossary::new_mixed(Vec::<String>::new(), ["拍卖行"]);
+        // 三件套 is a known word and must never be rewritten under any rule.
+        assert_eq!(
+            correct_zh("买了两套三件套", false, Some(&g)),
+            "买了两套三件套"
         );
     }
 }

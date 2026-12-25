@@ -242,14 +242,13 @@ fn build_set(custom: &[String], lexicons: &[String]) -> HotwordSet {
     for term in custom {
         push_prompt_term(&mut prompt_terms, &mut prompt_used, term);
     }
-    let mut all_terms: Vec<String> = Vec::new();
+    let mut pack_terms: Vec<String> = Vec::new();
     for text in lexicons {
-        all_terms.extend(parse_lexicon(text));
+        pack_terms.extend(parse_lexicon(text));
     }
-    all_terms.extend(custom.iter().cloned());
     HotwordSet {
         prompt_terms,
-        glossary: Glossary::new(all_terms),
+        glossary: Glossary::new_mixed(pack_terms, custom),
     }
 }
 
@@ -286,6 +285,23 @@ mod tests {
         assert_eq!(
             set.glossary.match_window("双之哀伤"),
             Some("霜之哀伤")
+        );
+    }
+
+    #[test]
+    fn common_three_char_pack_term_gets_near_pinyin_correction() {
+        let lex = "paimaihang\t1\t拍卖行\n\
+                   deluyi\t1\t德鲁伊\n";
+        let set = build_set(&[], &[lex.to_string()]);
+        // Common 3-char word: 排面行 → 拍卖行 via mian/mai near-pinyin.
+        assert_eq!(
+            crate::correct::correct_zh("去排面行看看", false, Some(&set.glossary)),
+            "去拍卖行看看"
+        );
+        // Rare 3-char proper noun stays out of the relaxed index.
+        assert_eq!(
+            crate::correct::correct_zh("德鲁依来了", false, Some(&set.glossary)),
+            "德鲁依来了"
         );
     }
 
