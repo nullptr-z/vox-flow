@@ -21,27 +21,59 @@ fn model_dir() -> Option<PathBuf> {
 }
 
 #[test]
-fn number_normalization_zh() {
-    assert_eq!(normalize_digits("1987年", true), "一九八七年");
-    assert_eq!(normalize_digits("36年前", true), "三十六年前");
-    assert_eq!(normalize_digits("1001", true), "一千零一");
-    assert_eq!(normalize_digits("100000001", true), "一亿零一");
-    assert_eq!(normalize_digits("3.14", true), "三点一四");
-    assert_eq!(normalize_digits("50%", true), "百分之五十");
-    assert_eq!(normalize_digits("2025年1月2日", true), "二零二五年一月二日");
-    assert_eq!(normalize_digits("2025-01", true), "二千零二十五-零一");
+fn digits_and_english_preserved() {
+    assert_eq!(
+        normalize_tts_text("1987年 3.14 50%，Hello World！"),
+        "1987年 3.14 50%,Hello World!"
+    );
 }
 
 #[test]
-fn number_normalization_en() {
-    assert_eq!(normalize_digits("36", false), "thirty six");
-    assert_eq!(normalize_digits("1987", false), "one thousand nine hundred eighty seven");
-    assert_eq!(normalize_digits("3.5", false), "three point five");
+fn digits_are_read_from_lexicon() {
+    let mut lex = HashMap::new();
+    for (i, key) in ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
+        .iter()
+        .enumerate()
+    {
+        lex.insert(key.to_string(), vec![i as i64]);
+    }
+    for (i, key) in [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ]
+    .iter()
+    .enumerate()
+    {
+        lex.insert(key.to_string(), vec![100 + i as i64]);
+    }
+    let mut ids = Vec::new();
+    push_digit_phones("2025年", true, &lex, &mut ids);
+    assert_eq!(ids, vec![2, 0, 2, 5]);
+    ids.clear();
+    push_digit_phones("1987", false, &lex, &mut ids);
+    assert_eq!(ids, vec![101, 109, 108, 107]);
+    ids.clear();
+    push_digit_phones("３６", true, &lex, &mut ids);
+    assert_eq!(ids, vec![3, 6]);
+}
+
+#[test]
+fn speed_compensation_scales_target_frames() {
+    // Same numbers as the 13.6s reference profile (1278 frames / 123 tokens).
+    let base = compensated_speed(1278, 123, 18, 1.0);
+    assert!((base - 1.0).abs() < 0.01, "base = {base}");
+    let slow = compensated_speed(1278, 123, 18, 0.8);
+    assert!(slow < 1.0, "slow = {slow}");
+    let fast = compensated_speed(1278, 123, 18, 1.1);
+    assert!(fast > 1.0, "fast = {fast}");
+    // Desired target frames: 188 / 0.8 = 235 at speed 0.8.
+    let a = (1278.0 / 123.0) * (123.0 + 18.0);
+    let total = (a / slow).ceil() as usize;
+    assert_eq!(total - 1278, 235);
 }
 
 #[test]
 fn text_chunking() {
-    let chunks = chunk_text("你好，世界。今天天气很好，我们出去走走吧！", true);
+    let chunks = chunk_text("你好，世界。今天天气很好，我们出去走走吧！");
     assert!(!chunks.is_empty());
     assert!(chunks.iter().all(|c| !c.is_empty()));
 }
@@ -73,7 +105,7 @@ fn zipvoice_synthesize_local() {
 
     let text = "小米的价值观是真诚, 热爱. 真诚，就是不欺人也不自欺. 热爱, 就是全心投入并享受其中.";
     let t1 = Instant::now();
-    let wav = engine.synthesize(text, ref_text, &pcm, "zh").expect("synth");
+    let wav = engine.synthesize(text, ref_text, &pcm, "zh", DEFAULT_SPEED, DEFAULT_GUIDANCE).expect("synth");
     let dur = wav.len() as f32 / SR as f32;
     println!(
         "synth {:.2}s audio in {:.2}s",
@@ -116,7 +148,7 @@ fn zipvoice_synthesize_english_local() {
     };
     let mut engine = Engine::load(&dir).expect("load zipvoice");
     let text = "Hello, this is a local voice cloning test. It should work properly.";
-    let wav = engine.synthesize(text, ref_text, &pcm, "en").expect("synth en");
+    let wav = engine.synthesize(text, ref_text, &pcm, "en", DEFAULT_SPEED, DEFAULT_GUIDANCE).expect("synth en");
     let dur = wav.len() as f32 / SR as f32;
     println!("en synth: {dur:.2}s");
     assert!(dur > 1.0);

@@ -54,3 +54,27 @@ fn write_wav_roundtrip() {
     assert_eq!(decoded.len(), samples.len());
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn trim_silence_keeps_speech_with_padding() {
+    let sr = SR as usize;
+    let mut pcm = vec![0f32; sr];
+    pcm.extend(vec![0.2f32; sr]);
+    pcm.extend(vec![0f32; sr]);
+    let out = trim_silence(&pcm);
+    assert!(out.len() < pcm.len());
+    let secs = out.len() as f32 / SR as f32;
+    assert!((secs - 1.16).abs() < 0.05, "secs = {secs}");
+    // All-silence input is left untouched.
+    assert_eq!(trim_silence(&vec![0f32; sr]), vec![0f32; sr]);
+}
+
+#[test]
+fn settings_clamp_clone_controls() {
+    let mut s = crate::settings::Settings::default();
+    s.zipvoice_speed = 0.2;
+    s.zipvoice_guidance = 9.0;
+    s.normalize();
+    assert_eq!(s.zipvoice_speed, crate::zipvoice::MIN_SPEED);
+    assert_eq!(s.zipvoice_guidance, crate::zipvoice::MAX_GUIDANCE);
+}

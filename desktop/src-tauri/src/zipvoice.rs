@@ -30,8 +30,14 @@ const BINS: usize = N_FFT / 2 + 1;
 const FEAT_SCALE: f32 = 0.1;
 const T_SHIFT: f32 = 0.5;
 const TARGET_RMS: f32 = 0.1;
-const GUIDANCE_SCALE: f32 = 1.0;
+pub const DEFAULT_GUIDANCE: f32 = 1.0;
+pub const MIN_GUIDANCE: f32 = 1.0;
+pub const MAX_GUIDANCE: f32 = 2.0;
 const NUM_STEPS: usize = 4;
+/// Default speaking speed passed to the ZipVoice encoder (< 1.0 is slower).
+pub const DEFAULT_SPEED: f32 = 0.92;
+pub const MIN_SPEED: f32 = 0.80;
+pub const MAX_SPEED: f32 = 1.10;
 const MIN_WORDS: usize = 5;
 const MAX_WORDS: usize = 20;
 
@@ -120,15 +126,31 @@ impl Engine {
     }
 
     /// Zero-shot synthesis. `prompt_pcm` must be 24 kHz mono f32 and
-    /// `prompt_text` its exact transcript. `language` selects digit reading
-    /// (Chinese vs English); text tokenization always uses both lexicons.
+    /// `prompt_text` its exact transcript. Text is used as-is (digits and
+    /// English words are passed through unchanged); `language` only selects
+    /// how Arabic digits are read (Chinese vs English digit names).
+    /// `speed` scales speech duration: smaller is slower, 1.0 is the model default.
+    /// `guidance` is classifier-free guidance (1.0 = off, higher follows the
+    /// reference more strongly).
     pub fn synthesize(
         &mut self,
         text: &str,
         prompt_text: &str,
         prompt_pcm: &[f32],
         language: &str,
+        speed: f32,
+        guidance: f32,
     ) -> Result<Vec<f32>, String> {
+        let speed = if speed.is_finite() {
+            speed.clamp(MIN_SPEED, MAX_SPEED)
+        } else {
+            DEFAULT_SPEED
+        };
+        let guidance = if guidance.is_finite() {
+            guidance.clamp(MIN_GUIDANCE, MAX_GUIDANCE)
+        } else {
+            DEFAULT_GUIDANCE
+        };
         if prompt_pcm.is_empty() {
             return Err("参考音频为空".to_string());
         }
@@ -145,7 +167,7 @@ impl Engine {
             return Err("参考音频太短，无法提取特征".to_string());
         }
 
-        let sentences = chunk_text(text, zh);
+        let sentences = chunk_text(text);
         if sentences.is_empty() {
             return Err("待合成文本为空".to_string());
         }
@@ -157,7 +179,14 @@ impl Engine {
             if tokens.is_empty() {
                 continue;
             }
-            match self.process(&tokens, &prompt_tokens, &prompt_features, prompt_len) {
+            match self.process(
+                &tokens,
+                &prompt_tokens,
+                &prompt_features,
+                prompt_len,
+                speed,
+                guidance,
+            ) {
                 Ok(mut samples) => out.append(&mut samples),
                 Err(e) => last_err = Some(e),
             }
@@ -176,6 +205,8 @@ impl Engine {
         prompt_tokens: &[i64],
         prompt_features: &[f32],
         prompt_len: usize,
+        speed: f32,
+        guidance: f32,
     ) -> Result<Vec<f32>, String> {
         let tokens_t = Tensor::from_array((
             vec![1i64, tokens.len() as i64],
@@ -189,7 +220,19 @@ impl Engine {
         .map_err(|e| format!("构造参考音素张量失败: {e}"))?;
         let prompt_len_t = Tensor::from_array(((), vec![prompt_len as i64]))
             .map_err(|e| format!("构造参考长度张量失败: {e}"))?;
-        let speed_t = Tensor::from_array(((), vec![1f32]))
+        // The exported encoder computes total frames (prompt + target) as
+        // `prompt_frames * (prompt_tokens + target_tokens) / prompt_tokens /
+        // encoder_speed` and we later drop the prompt frames. Passing the user
+        // speed directly would therefore stretch the target nonlinearly
+        // (0.8 -> ~3x longer). Compensate so the target frames scale as
+        // `base_frames / speed` relative to the reference speaking rate.
+        let encoder_speed = compensated_speed(
+            prompt_len,
+            prompt_tokens.len(),
+            tokens.len(),
+            speed,
+        );
+        let speed_t = Tensor::from_array(((), vec![encoder_speed]))
             .map_err(|e| format!("构造语速张量失败: {e}"))?;
 
         let enc_out = self
@@ -250,7 +293,7 @@ impl Engine {
                 speech_cond.clone(),
             ))
             .map_err(|e| format!("构造语音条件张量失败: {e}"))?;
-            let guidance_t = Tensor::from_array(((), vec![GUIDANCE_SCALE]))
+            let guidance_t = Tensor::from_array(((), vec![guidance]))
                 .map_err(|e| format!("构造引导系数张量失败: {e}"))?;
             let dec_out = self
                 .decoder
@@ -389,7 +432,7 @@ impl Engine {
     }
 
     fn tokenize_text(&self, text: &str, zh: bool) -> Vec<i64> {
-        let normalized = normalize_tts_text(text, zh);
+        let normalized = normalize_tts_text(text);
         let words = split_utf8_words(&normalized);
         let mut ids: Vec<i64> = Vec::new();
         let mut i = 0usize;
@@ -444,8 +487,12 @@ impl Engine {
                     let key = normalize_lexicon_key(&part);
                     if let Some(phones) = self.lexicon.get(&key) {
                         ids.extend_from_slice(phones);
+                    } else {
+                        push_digit_phones(&part, zh, &self.lexicon, &mut ids);
                     }
                 }
+            } else if w.chars().any(is_digit_char) {
+                push_digit_phones(w, zh, &self.lexicon, &mut ids);
             }
             i += 1;
         }
@@ -454,8 +501,8 @@ impl Engine {
 }
 
 /// Normalize text, split into sentences/chunks the same way sherpa-onnx does.
-fn chunk_text(text: &str, zh: bool) -> Vec<String> {
-    let normalized = normalize_tts_text(text, zh);
+fn chunk_text(text: &str) -> Vec<String> {
+    let normalized = normalize_tts_text(text);
     let sentences = split_by_all_punctuation(&normalized);
     if sentences.is_empty() {
         return Vec::new();
@@ -482,9 +529,73 @@ fn chunk_text(text: &str, zh: bool) -> Vec<String> {
     out
 }
 
-fn normalize_tts_text(text: &str, zh: bool) -> String {
-    let with_digits = normalize_digits(text, zh);
-    let replaced = replace_punctuations(&with_digits);
+/// Map a user-facing speaking speed (relative to the reference prompt rate)
+/// to the encoder's `speed` input, compensating for the prompt frames that
+/// are dropped afterwards.
+fn compensated_speed(
+    prompt_frames: usize,
+    prompt_tokens: usize,
+    target_tokens: usize,
+    speed: f32,
+) -> f32 {
+    if prompt_tokens == 0 || prompt_frames == 0 {
+        return 1.0;
+    }
+    let a = (prompt_frames as f32 / prompt_tokens as f32)
+        * (prompt_tokens + target_tokens) as f32;
+    let base_kept = (a.ceil() - prompt_frames as f32).max(1.0);
+    let desired_kept = (base_kept / speed).max(1.0);
+    let desired_total = (prompt_frames as f32 + desired_kept).ceil();
+    // Slight bias below the exact ratio so ceil() lands on desired_total.
+    (a / (desired_total - 0.25).max(1.0)).clamp(0.5, 2.0)
+}
+
+fn is_zh_language(language: &str) -> bool {
+    language
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .eq_ignore_ascii_case("zh")
+}
+
+fn is_digit_char(c: char) -> bool {
+    matches!(c, '0'..='9' | '０'..='９')
+}
+
+fn digit_value(c: char) -> Option<usize> {
+    match c {
+        '0'..='9' => Some((c as u32 - '0' as u32) as usize),
+        '０'..='９' => Some((c as u32 - '０' as u32) as usize),
+        _ => None,
+    }
+}
+
+const ZH_DIGITS: [&str; 10] = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+const EN_DIGITS: [&str; 10] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+];
+
+/// Read Arabic digits one by one via the lexicon (e.g. "1987" -> 一九八七 /
+/// "one nine eight seven"), leaving the text itself untouched.
+fn push_digit_phones(
+    word: &str,
+    zh: bool,
+    lexicon: &HashMap<String, Vec<i64>>,
+    ids: &mut Vec<i64>,
+) {
+    for ch in word.chars() {
+        let Some(d) = digit_value(ch) else {
+            continue;
+        };
+        let key = if zh { ZH_DIGITS[d] } else { EN_DIGITS[d] };
+        if let Some(phones) = lexicon.get(key) {
+            ids.extend_from_slice(phones);
+        }
+    }
+}
+
+fn normalize_tts_text(text: &str) -> String {
+    let replaced = replace_punctuations(text);
     replaced.nfc().collect()
 }
 
@@ -504,264 +615,6 @@ fn replace_punctuations(s: &str) -> String {
         result = result.replace(from, to);
     }
     result
-}
-
-/* ---------------- number normalization ---------------- */
-
-fn is_zh_language(language: &str) -> bool {
-    language
-        .split(['-', '_'])
-        .next()
-        .unwrap_or("")
-        .eq_ignore_ascii_case("zh")
-}
-
-fn to_ascii_digit(c: char) -> Option<char> {
-    match c {
-        '0'..='9' => Some(c),
-        '０'..='９' => char::from_u32(c as u32 - '０' as u32 + '0' as u32),
-        _ => None,
-    }
-}
-
-fn normalize_digits(text: &str, zh: bool) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len() * 2);
-    let mut i = 0usize;
-    while i < chars.len() {
-        let Some(first) = to_ascii_digit(chars[i]) else {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        };
-        // Collect an integer/decimal number starting here.
-        let start = i;
-        let mut digits = String::new();
-        digits.push(first);
-        i += 1;
-        while i < chars.len() {
-            if let Some(d) = to_ascii_digit(chars[i]) {
-                digits.push(d);
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        let mut frac = String::new();
-        if i + 1 < chars.len() && chars[i] == '.' {
-            if let Some(d) = to_ascii_digit(chars[i + 1]) {
-                i += 1;
-                while i < chars.len() {
-                    if let Some(d) = to_ascii_digit(chars[i]) {
-                        frac.push(d);
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                let _ = d;
-            }
-        }
-        let _ = start;
-        let next = chars.get(i).copied();
-        let is_percent = matches!(next, Some('%') | Some('％'));
-        if is_percent {
-            i += 1;
-        }
-        if zh {
-            let is_year = frac.is_empty()
-                && digits.len() == 4
-                && matches!(next, Some('年'));
-            let measure_unit = matches!(
-                next,
-                Some('月') | Some('日') | Some('号') | Some('时') | Some('分') | Some('秒') | Some('年')
-            );
-            let leading_zero_code =
-                digits.len() > 1 && digits.starts_with('0') && !measure_unit;
-            let reading = if is_year || leading_zero_code || digits.len() > 15 {
-                digits_to_zh(&digits)
-            } else {
-                let val: u64 = digits.parse().unwrap_or(0);
-                let mut s = int_to_zh(val);
-                if !frac.is_empty() {
-                    s.push('点');
-                    s.push_str(&digits_to_zh(&frac));
-                }
-                s
-            };
-            if is_percent {
-                out.push_str("百分之");
-            }
-            out.push_str(&reading);
-        } else {
-            let mut reading = if digits.len() > 1 && digits.starts_with('0') {
-                digits_to_en(&digits)
-            } else if digits.len() > 15 {
-                digits_to_en(&digits)
-            } else {
-                let val: u64 = digits.parse().unwrap_or(0);
-                let mut s = int_to_en(val);
-                if !frac.is_empty() {
-                    s.push_str(" point ");
-                    s.push_str(&digits_to_en(&frac));
-                }
-                s
-            };
-            if is_percent {
-                reading.push_str(" percent");
-            }
-            out.push_str(&reading);
-        }
-    }
-    out
-}
-
-const ZH_DIGITS: [&str; 10] = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-
-fn digits_to_zh(digits: &str) -> String {
-    digits
-        .chars()
-        .filter_map(|c| c.to_digit(10))
-        .map(|d| ZH_DIGITS[d as usize])
-        .collect()
-}
-
-fn zh_section(sec: u32) -> String {
-    let mut out = String::new();
-    let mut zero_pending = false;
-    let mut started = false;
-    for (div, unit) in [(1000u32, "千"), (100u32, "百"), (10u32, "十"), (1u32, "")] {
-        let d = (sec / div) % 10;
-        if d == 0 {
-            if started {
-                zero_pending = true;
-            }
-        } else {
-            if zero_pending {
-                out.push('零');
-                zero_pending = false;
-            }
-            if !(div == 10 && d == 1 && !started) {
-                out.push_str(ZH_DIGITS[d as usize]);
-            }
-            out.push_str(unit);
-            started = true;
-        }
-    }
-    out
-}
-
-fn int_to_zh(n: u64) -> String {
-    if n == 0 {
-        return "零".to_string();
-    }
-    if n >= 10_000_000_000_000_000 {
-        return digits_to_zh(&n.to_string());
-    }
-    const BIG: [&str; 4] = ["", "万", "亿", "万亿"];
-    let mut sections: Vec<(u64, usize)> = Vec::new();
-    let mut v = n;
-    let mut idx = 0;
-    while v > 0 {
-        sections.push((v % 10000, idx));
-        v /= 10000;
-        idx += 1;
-    }
-    let mut out = String::new();
-    let mut need_zero = false;
-    for &(sec, idx) in sections.iter().rev() {
-        if sec == 0 {
-            if !out.is_empty() {
-                need_zero = true;
-            }
-            continue;
-        }
-        if need_zero {
-            if !out.ends_with('零') {
-                out.push('零');
-            }
-            need_zero = false;
-        }
-        if !out.is_empty() && sec < 1000 && !out.ends_with('零') {
-            out.push('零');
-        }
-        out.push_str(&zh_section(sec as u32));
-        out.push_str(BIG[idx]);
-    }
-    out
-}
-
-const EN_ONES: [&str; 20] = [
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-    "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
-    "seventeen", "eighteen", "nineteen",
-];
-const EN_TENS: [&str; 10] = [
-    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-];
-
-fn digits_to_en(digits: &str) -> String {
-    digits
-        .chars()
-        .filter_map(|c| c.to_digit(10))
-        .map(|d| EN_ONES[d as usize])
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn en_below_1000(n: u64) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if n >= 100 {
-        parts.push(format!("{} hundred", EN_ONES[(n / 100) as usize]));
-        let rest = n % 100;
-        if rest > 0 {
-            parts.push(en_below_100(rest));
-        }
-    } else if n > 0 {
-        parts.push(en_below_100(n));
-    }
-    parts.join(" ")
-}
-
-fn en_below_100(n: u64) -> String {
-    if n < 20 {
-        EN_ONES[n as usize].to_string()
-    } else {
-        let t = EN_TENS[(n / 10) as usize];
-        let o = n % 10;
-        if o > 0 {
-            format!("{} {}", t, EN_ONES[o as usize])
-        } else {
-            t.to_string()
-        }
-    }
-}
-
-fn int_to_en(n: u64) -> String {
-    if n == 0 {
-        return "zero".to_string();
-    }
-    if n >= 1_000_000_000_000 {
-        return digits_to_en(&n.to_string());
-    }
-    let groups = [
-        (1_000_000_000u64, "billion"),
-        (1_000_000u64, "million"),
-        (1_000u64, "thousand"),
-    ];
-    let mut parts: Vec<String> = Vec::new();
-    let mut rest = n;
-    for (div, name) in groups {
-        let q = rest / div;
-        rest %= div;
-        if q > 0 {
-            parts.push(format!("{} {}", en_below_1000(q), name));
-        }
-    }
-    if rest > 0 {
-        parts.push(en_below_1000(rest));
-    }
-    parts.join(" ")
 }
 
 /* ---------------- text splitting / lexicon tokenization ---------------- */

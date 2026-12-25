@@ -22,15 +22,69 @@ impl Recording {
     }
 }
 
-pub fn start() -> Result<Recording, String> {
+/// Name of the system default input device (shown in settings so users know which mic is in use).
+pub fn default_input_device_name() -> Option<String> {
+    let host = cpal::default_host();
+    let device = host.default_input_device()?;
+    let name = device_name(&device);
+    let name = name.trim();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+pub(crate) fn device_name(device: &cpal::Device) -> String {
+    device
+        .description()
+        .map(|d| d.name().to_string())
+        .unwrap_or_else(|_| device.to_string())
+}
+
+pub fn list_input_devices() -> Vec<String> {
+    let host = cpal::default_host();
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(devices) = host.input_devices() {
+        for device in devices {
+            let name = device_name(&device);
+            if !name.is_empty() && !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+pub(crate) fn find_input_device(host: &cpal::Host, name: &str) -> Result<cpal::Device, String> {
+    if let Ok(devices) = host.input_devices() {
+        for device in devices {
+            if device_name(&device) == name {
+                return Ok(device);
+            }
+        }
+    }
+    Err(format!("找不到麦克风设备: {name}"))
+}
+
+/// Start recording from `input_device`; `None` or an empty name uses the system default microphone.
+pub fn start(input_device: Option<&str>) -> Result<Recording, String> {
+    let selected = input_device
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
     let handle = std::thread::spawn(move || -> Result<(Vec<f32>, u32), String> {
         let host = cpal::default_host();
-        let device = host
-            .default_input_device()
-            .ok_or("找不到麦克风设备")?;
+        let device = match selected.as_deref() {
+            Some(name) => find_input_device(&host, name)?,
+            None => host
+                .default_input_device()
+                .ok_or("找不到麦克风设备")?,
+        };
+        let used_name = device_name(&device);
         let supported = device
             .default_input_config()
             .map_err(|e| format!("读取麦克风配置失败: {e}"))?;
@@ -39,7 +93,7 @@ pub fn start() -> Result<Recording, String> {
         let format = supported.sample_format();
         let config: StreamConfig = supported.into();
         crate::diag::log(&format!(
-            "record start: rate={sample_rate} channels={channels} format={format:?} buffer={:?}",
+            "record start: device={used_name:?} rate={sample_rate} channels={channels} format={format:?} buffer={:?}",
             config.buffer_size
         ));
         let buffer: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::new()));

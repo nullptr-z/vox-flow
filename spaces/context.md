@@ -171,3 +171,123 @@
 2. 安装成功后看日志 `whisper ... | ... OPENMP = 1 ...` 是否出现 `GPU` 相关项，以及 `transcribe start ... threads=8/16 audio_ctx=...` 的 `transcribe done` 耗时
 3. 若 Vulkan 选中了 9800X3D 核显（`gpu_device` 默认 0）需考虑设备选择；若 Vulkan 路线不稳定可退回纯 CPU 的 v0.1.7 方案，或提供 small/base 模型降低计算量
 4. 本机是 Linux 开发机：不下载模型、不跑构建，一切靠 GitHub Actions（Windows）+ 用户机器实测日志
+
+## 2026-12-25 ZipVoice 零样本克隆接入 + 调优修复
+
+### 已完成（工作区改动尚未提交）
+
+- 克隆从 OpenVoice（系统 TTS + 音色转换）改为 **ZipVoice ONNX 零样本 TTS**（纯 Rust + ort）：
+  - 新增 `src/zipvoice.rs`：中英词典分词、参考音频 24kHz log-mel（knf/librosa 风格）、文本编码器、4 步 flow-matching 解码、Vocos 声码器 + ISTFT；与 sherpa-onnx 参考实现逐帧对比验证
+  - 模型文件：`encoder.int8.onnx` / `decoder.int8.onnx` / `vocos_24khz.onnx` / `tokens.txt` / `lexicon.txt` / `lexicon-en-us.txt`，下载约 170MB（`models.rs` 移除 OpenVoice，增加 ZipVoice 打包下载 + SHA256 + tar 解压）
+  - 音色档案 `voices/<id>.json` + `voices/<id>.wav`（24kHz 参考音频 + Whisper 识别参考文本）；旧 OpenVoice 档案显示「旧版·需重新录入」
+  - `audio_cmds.rs` 中 `clone:<id>` 直接由 ZipVoice 合成 24kHz 语音
+  - 数字读法归一化已移除（保留原文数字和英文）；词典无阿拉伯数字词条，改为分词时逐位映射到 `零…九` / `zero…nine`（全角数字也支持）
+  - 语速：`zipvoice_speed` 设置（滑块 0.80–1.10，默认 0.92）。注意 encoder 输出总帧数 = `prompt_frames * (prompt_tokens + target_tokens) / prompt_tokens / encoder_speed`，再丢弃 prompt 帧直接传 speed 会被非线性拉长（0.8 → 约 3 倍），已加 `compensated_speed()` 做补偿，使目标帧数按 `base_frames / speed` 线性缩放
+  - 克隆相似度：`zipvoice_guidance`（CFG，滑块 1.00–2.00，默认 1.0），传给 decoder `guidance_scale`
+  - 录入流程：单文件/语料合并录入前先 `preview_reference_text` 识别参考文本并弹窗（`refTextModal`）校对再录入；已录入音色在「我的音色管理」可「编辑文本」；`clone::trim_silence()` 自动裁掉首尾静音（20ms RMS、3% 峰值阈值、80ms buffer），保存裁剪后的 WAV
+  - README、index.html、core.js、settings.js、app.js、settings.css 文案/控件同步更新
+- 已知现有档案问题（测试机上）：`v1798170285940` 的 Whisper 参考文本把「什么/怎么」识别成「什幺/怎幺」，且 13.6s 较长；`v1798169624186` 参考文本错字多（规节/托笔/清台），都会影响克隆相似度，建议修正文本或重新录 5–8s 干净片段
+- 打包：`cd desktop && npx tauri build` 成功，产物 `desktop/src-tauri/target/release/bundle/macos/vox-flow.app`（59.5MiB）、`.../bundle/dmg/vox-flow_0.1.12_aarch64.dmg`（20.3MiB）
+- Git 状态：本地 `main` 已快进到 `origin/main`（`733de40`，合并了另一台电脑 25 个提交：Windows WASAPI 收录、Vulkan whisper、下载停滞检测、diag 日志等），ZipVoice 全套改动在工作区未提交；冲突已解决（README/Cargo.lock/index.html）；测试 `cargo check --tests` 通过，`cargo test zipvoice_synthesize_local` 端到端通过
+
+### 质量现状与结论
+
+- 当前 ZipVoice `distill-int8` 模型音质/克隆相似度不如 Piper 预置声音（Piper 是干净数据训练的完整 TTS，ZipVoice 是蒸馏 int8 零样本克隆），用户反馈「感觉不如 piper voices」
+- 已确认解码/声码器实现与 sherpa-onnx 一致（Python onnxruntime 参考实现逐阶段对比：mel 最大误差 4e-4、帧数一致），剩余差距主要来自模型本身 + 参考音频/文本质量
+- 系统输出收录在 macOS 用 CoreAudio Process Tap，Windows 用 WASAPI loopback
+
+### 下一步计划：评估 / 接入 Qwen3-TTS（目标 Windows 为主）
+
+背景：用户考虑放弃 Piper，改用 Qwen3-TTS；开发机 macOS/Linux，**最终软件主要在 Windows 使用**（测试机有 RX 7900 XT，但普通用户可能只有核显/CPU）。
+
+选型建议：
+- 后端选 **Qwen3-TTS GGUF（llama.cpp / qwen3-tts.cpp 系）+ Vulkan**：Windows（AMD/NVIDIA/Intel）与 Linux 通用，和 whisper 已有的 Windows Vulkan 方案一致；macOS 开发机用 Metal/CPU 回退；参考音频编码/speaker encoder 小模型用现有 `ort` CPU 跑一次即可
+- 避免绑定 CUDA/ROCm 或仅 macOS 的 Candle/crane；ONNX+DirectML 自回归小算子开销大，不是首选
+- 模型：Qwen3-TTS 0.6B / 1.7B（Apache-2.0，24kHz，12Hz AR Talker + Code Predictor + RVQ codec）。**只有 Base 模型支持零样本克隆**（参考音频+参考文本 ICL；仅 speaker embedding 效果偏「音色相似但韵律不像」）；CustomVoice 是预置音色+风格指令（可考虑替代 Piper 预置语音）
+- 性能参考：1.7B GGUF 量化 + Vulkan/ROCm 在 7900 XT 上预计 RTF 0.1–0.3（参考 RTX 2080 Ti RTF≈0.21）；CPU 上 RTF≈1.0–1.3，普通办公本会卡
+- 产品策略：**先保留 Piper 作为轻量默认/兜底**（几十 MB、纯 CPU 实时），Qwen3-TTS 作为可选高音质/克隆模型按需下载（1–2.5GB），Windows 检测到可用 Vulkan 设备时推荐下载；验证后再决定是否彻底移除 Piper
+
+待执行步骤：
+1. 对比 `HaujetZhao/Qwen3-TTS-GGUF`、`qwen3-tts.cpp`、`crane` 等实现，确认 **Base 模型的参考音频+参考文本克隆**是否真正可用、是否支持 Vulkan；注意 sherpa-onnx 官方尚无 Qwen3-TTS 支持（有第三方 fork 未接完 Generate）
+2. 在 macOS 上搭独立原型（Metal/CPU）：加载 1.7B Base（或先 0.6B），录入参考音频，验证克隆效果
+3. 用现有 Windows CI/测试机（7900 XT Vulkan）测 RTF、显存、首包延迟
+4. 效果/速度达标后再接入 Tauri：新增模型下载项（SHA256）、`synthesize` 增加 `qwen3:*` 路径、克隆切换到 Qwen3-TTS Base，Piper 保留为可选轻量语音
+
+其他待办：
+- 提交当前 ZipVoice 改动前检查工作区 diff；现有两个旧参考档案建议更新参考文本/重新录入
+- 可考虑在 `spaces/context.md` 之外把音频试听主观评估记录补上（当前只有 Whisper 回环验证）
+
+## 2026-12-25 Qwen3-TTS 评估 + macOS 原型跑通
+
+### 选型结论
+
+- 选用 **`ServeurpersoCom/qwentts.cpp`**（MIT，commit `f7e9ad5` 2026-12-14；ggml fork `9b044a1d`）
+  - C++17 + GGML，支持 CPU / Metal / Vulkan（Windows 有 `buildvulkan.cmd`），Base 零样本克隆两种模式：
+    - x-vector only（`--ref-spk` / `ref_spk_emb`）：只需 2048 维 speaker embedding
+    - ICL（`--ref-spk` + `--ref-rvq` + `--ref-text`）：加 16 码本 RVQ codes + 参考文本
+  - 提供 C ABI（`src/qwen.h`，`qt_init` / `qt_extract_voice_ref` / `qt_synthesize`，支持流式回调、取消、seed）和 `-DQWEN_SHARED=ON` 共享库；CLI 工具 `qwen-tts` / `qwen-codec` / `tts-server`
+  - 预编码（`qt_extract_voice_ref` / `qwen-codec --talker`）与 `--ref-wav` 路径输出**逐字节一致**，且跳过 lazy load speaker/codec encoder（省 ~250ms，RSS 更低）
+- 其他候选未选：
+  - `nyosegawa/speech.cpp`（882★，预编译 + Vulkan，但 Qwen3-TTS 仅 CustomVoice，不支持克隆/VoiceDesign）
+  - `predict-woo/qwen3-tts.cpp`（Metal/CUDA，模型转换需 Python，无 Vulkan）
+  - `second-state/qwen3_tts_rs`（libtorch / MLX，无 Vulkan）
+  - `lucasjinreal/Crane`（Candle，CUDA/Metal，无 Vulkan）
+  - `HaujetZhao/Qwen3-TTS-GGUF`（Python + llama.cpp，只导出 LLM 部分，9 月后未更新）
+- 模型：HF `Serveurperso/Qwen3-TTS-GGUF`（Apache-2.0，基于 Qwen3-TTS 12Hz Base）
+  - `qwen-talker-1.7b-base-Q4_K_M.gguf` 1219MB sha256 `ea393ebaf2167ea23ce9fc18b093822851358a950d7075cd47ab4f6ce23e887d`
+  - `qwen-tokenizer-12hz-Q8_0.gguf` 291MB sha256 `1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94`
+  - `qwen-talker-0.6b-base-Q8_0.gguf` 993MB sha256 `d54dbaf10591421fa764ed630d764efa717ae40cd959bd48c66d4eb1af226426`（对比用，0.6B 质量明显不如 1.7B）
+  - 本机下载：hf-mirror 多连接分段并行（40 连接 ~1–1.5MB/s）；HF 代理仅 ~0.16MB/s；镜像单连接 0.2–0.5MB/s
+
+### macOS M1 8GB 原型（Metal）
+
+- 原型目录 `/tmp/qwen3_proto/`：`qwentts.cpp/build`（CLI）、`build-shared`（libqwen.dylib）、`models/`、`refs/`、`out/`、`dl.py`（分段下载+SHA256）、`sim.c`（用 ECAPA 算说话人 embedding 余弦）
+- 试听样本已复制到 `output/qwen3_proto/`（`qwen17_*` = 1.7B，`qwen06_*` = 0.6B，`*_runaway/stutter` = 失败样例）
+- 参考音频：`refs/corpus2_24k.wav`（13.6s 电话录音，用户本人语音，已校正参考文本）；`refs/my_voice_24k.wav`（2.74s，过短）
+- 性能（Metal，预编码 ref）：
+  - **1.7B Q4_K_M**：RTF 0.63–0.89（~40ms/帧），14.6s 音频合成 ~9.2s，含加载进程 ~12.8s；RSS 2.4–2.9GB；TTFA 0.2–0.5s
+  - 0.6B Q8_0：RTF 0.70–1.01（~44ms/帧），RSS 1.85–2.35GB
+  - 0.6B 纯 CPU（M1 8 线程）：RTF 1.79（codec decode 6.2s / 9.7s 是大头）
+  - 首次 Metal 运行会编译 shader（+~25s）；同 seed 输出逐字节确定
+- 录入特征大小：`.spk` 1.7B = 8192 字节（2048 f32）/ 0.6B = 4096 字节（1024 f32）；`.rvq` 16 码本 11bit 打包，2.7s = 748 字节，13.6s = 3740 字节
+- 质量验证（Whisper 回环 + ECAPA 余弦）：
+  - 1.7B 明显优于 0.6B：1.7B 对中英混合里的 `C++` / `GGML` / `Qwen3-TTS` 识别正确，0.6B 读糊
+  - 说话人余弦（corpus2 自身参考→输出）：ICL 0.968–0.977，x-vector only 0.952–0.970；跨说话人 0.86–0.91（ECAPA 判别力有限，仅作粗指标）
+  - x-vector only 的 zh 长句/短句/en/`谢谢。` 和 ICL 的 zh 长句/en 回环都正确
+- **稳定性（重要）**：
+  - 1.7B ICL + 过短参考（2.7s `my_voice`，参考文本仅 5 字）→ 跑飞重复「什幺什幺…」、不 EOS，跑到 2048 帧（163.8s）；同参考 x-vector only 正常
+  - 1.7B ICL + 短目标文本（「你好，欢迎使用 Vox Flow。」）：seed 42 跑飞成乱语；`--temp 0.7` 口吃重复；`--greedy` 输出糊；seed 7/1 正常
+  - 1.7B **x-vector only 在 seed 42/7/1 全部稳定**，极短文本「谢谢。」也正常
+  - 结论：产品化默认用 x-vector only（还不需要参考文本 → 录入更简单），或 ICL 仅长文本 + 限制 max_new_tokens + 取消/回退
+- Windows 测试包：新增 `.github/workflows/build-qwen3tts-test.yml`（`workflow_dispatch`，固定 qwentts/ggml commit，MSVC + Ninja + Vulkan，产出 artifact `qwen3tts-windows-vulkan`，含 `qwen-tts.exe` / `qwen-codec.exe` / dll / `qwen3tts-bench.ps1` / README）。**尚未实际跑过**；workflow 需提交并推到 `main` 才能在 Actions 触发
+  - `qwen3tts-bench.ps1` 会从 hf-mirror 下载模型并校验 SHA256，用 `-RefWav` + 可选 `-RefText`（省略 = x-vector only）跑 3 条基准，输出 RESULT 行（RTF）和 `out\*.wav`
+
+### 下一步
+
+1. 用户试听 `output/qwen3_proto/`（重点对比 `qwen17_xvec_corpus2_*` vs `qwen17_corpus2_*`）；提交推送后在 Actions 手动运行 `Build Qwen3-TTS Windows test kit`，在 7900 XT 上测 Vulkan 设备/RTF/显存/主观听感
+2. 达标后接入 Tauri：
+   - 引入 qwentts.cpp + ggml fork（submodule 或 third_party；src 692KB，ggml 38MB）；用共享库（`QWEN_SHARED=ON` / DLL）避免与 whisper-rs 静态 ggml 的符号冲突；Rust 侧 `libloading` 或绑定 `qwen.h` C ABI
+   - 模型下载新增 1.7B base Q4_K_M + tokenizer Q8_0（~1.5GB，SHA256）
+   - 音色档案存 `.spk`（+ 可选 `.rvq`/参考文本）；`synthesize` 新增 `qwen3:<id>`；限制 max_new_tokens、支持取消；Piper 保留兜底，ZipVoice 去留待定
+3. 当前工作区仍未提交：之前 ZipVoice speed/guidance/trim/refText 改动 + 本次 workflow/scripts/context（`output/` 已 gitignore）
+
+## 2026-12-25 Qwen3-TTS 接入应用（克隆引擎切换）
+
+- 新增克隆引擎切换：设置 → 模型与语音 → 克隆引擎，按钮组 `Qwen3-TTS`（默认）/ `ZipVoice`，保存为 `settings.clone_engine`（`"qwen3"` | `"zipvoice"`，旧设置文件缺省 = qwen3）
+- Qwen3-TTS 后端：
+  - `desktop/src-tauri/third_party/qwentts` 子模块（qwentts.cpp `f7e9ad5` + 嵌套 ggml `9b044a1d`）；`build.rs` 用 cmake crate 以 `QWEN_SHARED=ON` 构建共享库：macOS Metal（`GGML_METAL_EMBED_LIBRARY=ON`，`CMAKE_BUILD_RPATH=@loader_path`），Windows Vulkan（检测 `VULKAN_SDK`，无则 CPU）+ AVX2 基线；产物复制到 `target/<profile>/qwen3tts-lib` 与 `models/qwen3tts-lib`，后者作为 Tauri 资源打包（`tauri.conf.json` resources 增加 `qwen3tts-lib`）
+  - `src/qwen3tts.rs`：`libloading` 动态加载 `libqwen.dylib` / `qwen.dll`（Windows 用 `LOAD_WITH_ALTERED_SEARCH_PATH` 找同目录 ggml dll），手写 `#[repr(C)]` ABI 6 绑定；`Engine::load` / `extract_voice_ref` / `synthesize`；**x-vector only 模式**（只传 `ref_spk_emb`，不传 ref_text / RVQ）；`max_new_tokens` 按文本长度裁剪（24 + 非ASCII字×6 + ASCII字母数字×2，clamp 48..1024）防跑飞；语言 `zh→chinese` / `en→english`
+  - `src/clone.rs`：`qwen3_speaker_embedding()` 懒提取并缓存 `voices/<id>.spk`（2048 f32 = 8192 字节，读取时校验维度/有限性），删除音色时一并删 `.spk`/`.rvq`；已有 ZipVoice 音色档案无需重新录入即可被 Qwen3 使用
+  - `src/audio_cmds.rs`：`clone:<id>` 按 `clone_engine` 分支（qwen3 → `with_qwen3_engine`；zipvoice → 原路径）；合成缓存 key 增加引擎；`state.rs` 增加 `qwen3_engine` 缓存与 `with_qwen3_engine`
+  - `src/models.rs`：新增 `qwen3tts` 模型项（1.7B base Q4_K_M 1219MB + tokenizer Q8_0 291MB，SHA256 校验，hf-mirror 优先、HF 回退，下载到 `app_data_dir/models/qwen3tts`，开发可用 `models/qwen3tts` 或 `VOX_FLOW_QWEN3TTS_DIR`）；`required` 随克隆引擎变化（选 qwen3 时 zipvoice 不再 required，反之亦然），UI 切换引擎后重置模型勾选并重载列表
+  - UI：index.html/settings.css/core.js/app.js/settings.js 增加引擎按钮、ZipVoice 滑杆文案注明仅 ZipVoice 使用、音色提示/管理文案按当前引擎显示；enroll 流程仍保留参考文本（ZipVoice 需要，Qwen3 不使用）
+- 验证：
+  - `cargo test` 22 项全过（含新增 `qwen3tts::tests::qwen3_synthesize_local`：加载 1.7B Metal 合成 3.28s 音频 / RTF 0.705）
+  - 真机 App 端到端：临时启动钩子调用 `audio_cmds::synthesize`（profile `v1798176799099`，已有 ZipVoice 档案）→ 懒生成 8192 字节 `.spk`，合成 6.16s / 24kHz wav，`TEST_SYNTH OK`，RTF 0.72（钩子已移除）
+  - UI 截图确认设置页显示克隆引擎按钮（Qwen3-TTS 高亮），主窗口/设置窗口切换正常
+- 未验证 / 注意：
+  - Windows CI（Vulkan 构建 + 资源打包 + 运行时加载 `qwen.dll`/ggml dll）需提交推送后实测
+  - macOS `npx tauri build` 打包后 dylib 从 Resources 加载（签名/验证）未实测
+  - Qwen3 模型 1.5GB 下载仍为单连接 curl（多镜像回退），国内镜像单连接可能较慢
+  - 子模块提交：`.gitmodules`、`third_party/qwentts` gitlink、`Cargo.toml/Cargo.lock`（新增 `cmake` build 依赖与 `libloading`）需一起提交；CI `build-windows.yml` checkout 已加 `submodules: recursive`
+  - 工作区仍含之前 ZipVoice 改动；本次新增/修改见 `git status`

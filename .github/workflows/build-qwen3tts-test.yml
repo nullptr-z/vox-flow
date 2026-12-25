@@ -1,0 +1,107 @@
+name: Build Qwen3-TTS Windows test kit
+
+# Builds the qwentts.cpp CLI (qwen-tts + qwen-codec, GGML Vulkan) for Windows
+# and uploads it as an artifact. Used to measure Qwen3-TTS 1.7B Base cloning
+# speed / quality on a real Windows GPU before wiring it into the app.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-qwen3tts-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Short paths: ggml's vulkan shader generator nests CMake builds and
+      # MSVC/CMake can hit the 260-char MAX_PATH limit in deep workspaces.
+      QWEN_SRC: D:\q\s
+      QWEN_BUILD: D:\q\b
+      QWEN_DIST: D:\q\dist
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone qwentts.cpp (pinned)
+        shell: pwsh
+        run: |
+          git init -q $env:QWEN_SRC
+          git -C $env:QWEN_SRC remote add origin https://github.com/ServeurpersoCom/qwentts.cpp.git
+          git -C $env:QWEN_SRC fetch --depth 1 origin f7e9ad57e01b2fb6a3f55785d683e09a19cc0153
+          git -C $env:QWEN_SRC checkout -q FETCH_HEAD
+          git -C $env:QWEN_SRC submodule update --init --recursive --depth 1
+          git -C $env:QWEN_SRC log -1 --oneline
+          git -C "$env:QWEN_SRC\ggml" log -1 --oneline
+
+      - name: Locate or install Vulkan SDK
+        shell: pwsh
+        run: |
+          function Find-VulkanSdk {
+            if ($env:VULKAN_SDK -and (Test-Path (Join-Path $env:VULKAN_SDK "Lib"))) {
+              return $env:VULKAN_SDK
+            }
+            $dir = Get-ChildItem "C:\VulkanSDK" -Directory -ErrorAction SilentlyContinue |
+              Sort-Object Name -Descending | Select-Object -First 1
+            if ($dir -and (Test-Path (Join-Path $dir.FullName "Lib"))) {
+              return $dir.FullName
+            }
+            return $null
+          }
+          $sdk = Find-VulkanSdk
+          if (-not $sdk) {
+            Write-Host "Vulkan SDK not found; installing via Chocolatey..."
+            choco install vulkan-sdk -y --no-progress
+            $sdk = Find-VulkanSdk
+          }
+          if (-not $sdk) {
+            throw "Vulkan SDK not found after install (expected C:\VulkanSDK\<version> with Lib\vulkan-1.lib)"
+          }
+          "VULKAN_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using VULKAN_SDK=$sdk"
+
+      - name: Setup MSVC
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw "Visual Studio with C++ tools not found" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
+          "VCVARS=$vcvars" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using $vcvars"
+
+      - name: Build qwen-tts and qwen-codec (Vulkan)
+        shell: cmd
+        run: |
+          call "%VCVARS%" || exit /b 1
+          cmake -S "%QWEN_SRC%" -B "%QWEN_BUILD%" -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DGGML_VULKAN=ON ^
+            -DGGML_NATIVE=OFF ^
+            -DGGML_AVX2=ON ^
+            -DGGML_AVX512=OFF ^
+            -DGGML_AVX512_VBMI=OFF ^
+            -DGGML_AVX512_VNNI=OFF ^
+            -DGGML_AVX512_BF16=OFF || exit /b 1
+          cmake --build "%QWEN_BUILD%" --config Release --target qwen-tts qwen-codec -j 8 || exit /b 1
+
+      - name: Assemble test kit
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:QWEN_DIST | Out-Null
+          Get-ChildItem $env:QWEN_BUILD -Recurse -Include qwen-tts.exe, qwen-codec.exe |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path $env:QWEN_DIST $_.Name) -Force }
+          Get-ChildItem $env:QWEN_BUILD -Recurse -Filter *.dll |
+            ForEach-Object { Copy-Item $_.FullName (Join-Path $env:QWEN_DIST $_.Name) -Force }
+          Copy-Item .github\scripts\qwen3tts-bench.ps1 (Join-Path $env:QWEN_DIST "qwen3tts-bench.ps1")
+          Copy-Item .github\scripts\qwen3tts-README.txt (Join-Path $env:QWEN_DIST "README.txt")
+          Get-ChildItem $env:QWEN_DIST | Format-Table Name, Length -AutoSize
+          if (-not (Test-Path (Join-Path $env:QWEN_DIST "qwen-tts.exe"))) { throw "qwen-tts.exe not produced" }
+          if (-not (Test-Path (Join-Path $env:QWEN_DIST "qwen-codec.exe"))) { throw "qwen-codec.exe not produced" }
+
+      - name: Upload test kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: qwen3tts-windows-vulkan
+          path: D:\q\dist\*
+          if-no-files-found: error

@@ -11,6 +11,7 @@ const state = {
   settings: {
     hotkey: DEFAULT_HOTKEY,
     send_hotkey: "",
+    input_device: "",
     mode: "hold",
     auto_copy: true,
     auto_play: false,
@@ -18,6 +19,7 @@ const state = {
     output_device: "",
     floating: true,
     proxy_port: "7890",
+    clone_engine: "qwen3",
   },
   recording: false,
   starting: null,
@@ -67,14 +69,14 @@ function updateOutputInfo() {
   if (!el) return;
   const s = state.settings;
   const dev = (s.output_device || "").trim();
-  if (dev) {
-    el.textContent = s.output_to_mic
-      ? `输出麦克风：${dev}`
-      : `输出设备：${dev}（朗读仍走系统默认输出）`;
-  } else if (s.output_to_mic) {
-    el.textContent = "输出到麦克风：未选择输出设备";
+  if (s.output_to_mic) {
+    el.textContent = dev
+      ? `朗读声会送到：${dev}`
+      : "已开启「输出到麦克风」，但还没选虚拟声卡";
+  } else if (dev) {
+    el.textContent = `已选虚拟声卡：${dev}（打开「输出到麦克风」后朗读声才会送过去）`;
   } else {
-    el.textContent = "输出：系统默认输出";
+    el.textContent = "朗读声：从电脑扬声器 / 耳机播放";
   }
 }
 
@@ -141,9 +143,26 @@ function renderSettings() {
   updateOutputInfo();
   $("floatingToggle").checked = s.floating;
   if ($("proxyPort")) $("proxyPort").value = s.proxy_port || "";
+  const speed = Number(s.zipvoice_speed) || 0.92;
+  if ($("zipvoiceSpeed")) $("zipvoiceSpeed").value = speed.toFixed(2);
+  if ($("zipvoiceSpeedValue")) $("zipvoiceSpeedValue").textContent = `${speed.toFixed(2)}×`;
+  const guidance = Number(s.zipvoice_guidance) || 1;
+  if ($("zipvoiceGuidance")) $("zipvoiceGuidance").value = guidance.toFixed(2);
+  if ($("zipvoiceGuidanceValue")) $("zipvoiceGuidanceValue").textContent = guidance.toFixed(2);
+  document.querySelectorAll(".engine-btn").forEach((b) => {
+    const active = (s.clone_engine || "qwen3") === b.dataset.engine;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
 
   const devSel = $("outputDevice");
   devSel.value = s.output_device || "";
+  const inputSel = $("inputDevice");
+  if (inputSel) {
+    const current = (s.input_device || "").trim();
+    inputSel.value = current;
+    if (inputSel.value !== current) inputSel.value = "";
+  }
 
   const pretty = prettyHotkey(s.hotkey);
   const prettySend = prettyHotkey(s.send_hotkey);
@@ -221,6 +240,47 @@ async function loadOutputDevices() {
   }
   sel.value = state.settings.output_device || "";
   if (sel.value !== (state.settings.output_device || "")) sel.value = "";
+}
+
+async function loadInputDevices() {
+  const sel = $("inputDevice");
+  if (!sel) return;
+  let devices = [];
+  try {
+    devices = (await invoke("list_input_devices")) || [];
+  } catch (e) {
+    console.error("枚举输入设备失败", e);
+  }
+  let defaultName = "";
+  try {
+    defaultName = (await invoke("default_input_device_name")) || "";
+  } catch (e) {
+    console.error("读取默认麦克风失败", e);
+  }
+  sel.innerHTML = "";
+  const def = document.createElement("option");
+  def.value = "";
+  def.textContent = defaultName ? `跟随系统默认（${defaultName}）` : "跟随系统默认";
+  sel.appendChild(def);
+  for (const name of devices || []) {
+    const opt = document.createElement("option");
+    opt.value = name;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  }
+  const current = (state.settings.input_device || "").trim();
+  if (current && !(devices || []).includes(current)) {
+    const missing = document.createElement("option");
+    missing.value = current;
+    missing.textContent = `${current}（当前不可用）`;
+    sel.appendChild(missing);
+  }
+  sel.value = current;
+  if (sel.value !== current) sel.value = "";
+  const note = $("inputDeviceNote");
+  if (note && defaultName) {
+    note.textContent = `录音会使用这里选的麦克风；选「跟随系统默认」时使用电脑当前的默认麦克风（${defaultName}）。想用手机当麦克风，先安装好接收软件并开始推流，再在这里选择它`;
+  }
 }
 
 /* ---------- recorder timer ---------- */
@@ -373,6 +433,10 @@ function startHotkeyCapture(field) {
 
 /* ---------- voices / language ---------- */
 
+function cloneEngineLabel() {
+  return state.settings.clone_engine === "zipvoice" ? "ZipVoice" : "Qwen3-TTS";
+}
+
 function applyLanguageVoice() {
   const lang = $("language").value;
   const select = $("voice");
@@ -455,9 +519,9 @@ async function loadVoices() {
       opt.textContent = p.legacy ? `${p.name}（旧版·需重新录入）` : p.name;
       const refText = (p.reference_text || "").replace(/\s+/g, " ").trim();
       opt.title = p.legacy
-        ? `旧版音色档案：${p.name}（请重新录入以使用 ZipVoice 零样本克隆）`
-        : `我的音色：${p.name}（ZipVoice 零样本克隆）${
-            refText ? `\n参考文本：${refText.slice(0, 80)}` : ""
+        ? `旧版音色：${p.name}（请重新录入才能使用）`
+        : `我的音色：${p.name}（${cloneEngineLabel()} 声音克隆）${
+            refText ? `\n录音文字：${refText.slice(0, 80)}` : ""
           }`;
       opt.dataset.kind = "clone";
       group.appendChild(opt);
@@ -482,21 +546,89 @@ async function loadVoices() {
   else applyLanguageVoice();
 }
 
+let refTextResolver = null;
+
+/** Show the reference text editor; resolves to the edited text or null on cancel. */
+function openRefTextModal({ title, desc, text, confirmLabel }) {
+  return new Promise((resolve) => {
+    const modal = $("refTextModal");
+    if (!modal) {
+      resolve(text || "");
+      return;
+    }
+    const field = $("refTextField");
+    if ($("refTextTitle") && title) $("refTextTitle").textContent = title;
+    if ($("refTextDesc") && desc) $("refTextDesc").textContent = desc;
+    if ($("refTextConfirm")) $("refTextConfirm").textContent = confirmLabel || "确认";
+    field.value = text || "";
+    modal.hidden = false;
+    field.focus();
+    field.select();
+    refTextResolver = (value) => {
+      modal.hidden = true;
+      refTextResolver = null;
+      resolve(value);
+    };
+  });
+}
+
+function wireRefTextModal() {
+  const modal = $("refTextModal");
+  if (!modal) return;
+  const finish = (value) => {
+    if (refTextResolver) refTextResolver(value);
+  };
+  $("refTextCancel").addEventListener("click", () => finish(null));
+  $("refTextConfirm").addEventListener("click", () => {
+    const value = $("refTextField").value.trim();
+    if (!value) {
+      $("refTextField").focus();
+      return;
+    }
+    finish(value);
+  });
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) finish(null);
+  });
+  $("refTextField").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      finish(null);
+    }
+  });
+}
+
 async function enrollVoice() {
   if (state.busy || state.recording || state.listening || state.synthesizing) return;
   try {
     const path = await invoke("pick_audio");
     if (!path) return;
     const fileName = (path.split(/[\\/]/).pop() || "我的音色").replace(/\.[^.]+$/, "");
-    setStatus("正在识别参考文本并录入音色…", "busy");
+    const language = $("language").value;
+    setStatus("正在识别录音里的文字…", "busy");
+    const text = await invoke("preview_reference_text", {
+      audioPath: path,
+      language,
+    });
+    const edited = await openRefTextModal({
+      title: "核对录音对应的文字",
+      text,
+      confirmLabel: "确认并创建",
+    });
+    if (edited === null) {
+      setStatus("已取消创建");
+      return;
+    }
+    setStatus("正在创建音色…", "busy");
     const profile = await invoke("enroll_voice", {
       audioPath: path,
       name: fileName,
-      language: $("language").value,
+      language,
+      referenceText: edited,
     });
     await loadVoices();
     $("voice").value = `clone:${profile.id}`;
-    setStatus(`已录好音色「${profile.name}」：参考文本已自动识别，之后直接合成即可`, "ok");
+    setStatus(`已创建音色「${profile.name}」：之后点「朗读」就会用这个声音`, "ok");
   } catch (e) {
     setStatus(String(e), "error");
   }

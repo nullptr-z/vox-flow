@@ -16,12 +16,14 @@
 - **录音转写**：whisper.cpp medium（q5_0 量化，约 514MB），中文强制简体、中英混合保留英文
 - **导入音频**：点击右上角上传图标或直接把音频文件拖进窗口（wav/mp3/m4a/aiff/flac/ogg…）
 - **可编辑文本**：转写结果可手动修改后再朗读
-- **我的音色（零样本语音克隆）**：点右上角「录入我的声音」选一段 3–15 秒清晰参考音频（或在设置里把多段收录的语料合并录入，建议总长 3–10 秒），**只做一次**：自动用 Whisper 识别参考文本，并与参考音频（24kHz WAV）一起保存为音色档案（`voices/<id>.json` + `voices/<id>.wav`）；之后在声音下拉框「我的音色」里直接选用，任意文字都用该参考音色直接合成，无需再次克隆
-  - 使用 ZipVoice 零样本 TTS 模型（ONNX，encoder + decoder + Vocos 声码器 + 中英词典，约 170MB），直接把目标文字合成为参考音色的语音，而不是在系统 TTS 结果上做音色转换
+- **我的音色（零样本语音克隆）**：点右上角「录入我的声音」选一段 3–15 秒清晰参考音频（自动裁掉首尾静音，录入前可校对参考文本；已录入的音色也可在设置里编辑参考文本）（或在设置里把多段收录的语料合并录入，建议总长 3–10 秒），**只做一次**：自动用 Whisper 识别参考文本，并与参考音频（24kHz WAV）一起保存为音色档案（`voices/<id>.json` + `voices/<id>.wav`）；之后在声音下拉框「我的音色」里直接选用，任意文字都用该参考音色直接合成，无需再次克隆
+  - 克隆引擎可在「设置 → 模型与语音 → 克隆引擎」切换：
+    - **Qwen3-TTS（默认，高音质）**：1.7B Base Q4_K_M（GGML，约 1.5GB，Windows 走 Vulkan、macOS 走 Metal、无 GPU 自动回退 CPU）。使用 x-vector only 模式：录入时从参考音频提取 2048 维说话人向量缓存为 `voices/<id>.spk`，合成时不依赖参考文本，短参考/短句更稳定
+    - **ZipVoice（轻量）**：ONNX（encoder + decoder + Vocos 声码器 + 中英词典，约 170MB，纯 CPU），直接把目标文字合成为参考音色的语音
   - 旧版 OpenVoice 音色档案不含参考音频，无法迁移，会标注「旧版·需重新录入」，重新录入一次即可
 - **开关**：`自动复制`、`自动播放`、`输出到麦克风`、`悬浮窗`，设置持久化到应用配置目录
 - **设置界面**（右上角齿轮）：快捷键、悬浮窗、输出到麦克风、模型文件下载、可选 Piper 语音模型、克隆音源收录统一收纳在设置中，主界面保持简洁
-- **模型按需下载**：安装包不再内置模型文件。首次使用请在「设置 → 模型文件」中一键下载，默认勾选必需项（Whisper 语音识别模型 + ZipVoice 零样本克隆模型）；Piper TTS 为可选项，不安装时默认使用系统语音（macOS `say` / Windows SAPI）
+- **模型按需下载**：安装包不再内置模型文件。首次使用请在「设置 → 模型文件」中一键下载，默认勾选必需项（Whisper 语音识别模型 + 当前克隆引擎对应的模型：Qwen3-TTS 约 1.5GB 或 ZipVoice 约 170MB）；Piper TTS 为可选项，不安装时默认使用系统语音（macOS `say` / Windows SAPI）
 - **克隆音源收录**：从当前输出设备（包括耳机）收录系统正在播放的声音（macOS 14.2+，首次需允许「录制系统音频」权限；Windows 使用 WASAPI loopback 无需额外授权），用于保存微信语音等无法导出的语音作为音色克隆语料；可试听、删除、勾选多段并合并录入为一个音色
 - **后台常驻**：关闭窗口只隐藏到托盘，托盘菜单可显示窗口 / 触发录音 / 退出
 
@@ -54,11 +56,14 @@ desktop/
     ├── src/piper_store.rs # Piper 模型存储与预设下载
     ├── src/clone.rs       # 音色录入（自动识别参考文本，含多文件合并）
     ├── src/zipvoice.rs    # ZipVoice 零样本 TTS 推理（词法词典、梅尔特征、flow matching、Vocos 声码器）
+    ├── src/qwen3tts.rs    # Qwen3-TTS Base 零样本克隆（动态加载 qwentts.cpp 共享库，x-vector only）
+    ├── third_party/qwentts/  # qwentts.cpp + ggml 子模块（build.rs 用 CMake 构建共享库）
     ├── src/resample.rs    # 音色克隆重采样
     ├── src/Info.plist / Entitlements.plist  # macOS 权限说明
     └── ...
-models/                    # 本地开发模型目录（不入库，运行时可自动下载到应用数据目录）
-.github/workflows/build-windows.yml        # Windows NSIS 安装包构建
+models/                    # 本地开发模型目录（不入库，运行时可自动下载到应用数据目录；qwen3tts-lib 由 build.rs 生成）
+.github/workflows/build-windows.yml        # Windows NSIS 安装包构建（checkout 含子模块）
+.github/workflows/build-qwen3tts-test.yml  # 手动触发：构建 Qwen3-TTS Windows 测试包（Vulkan CLI）
 ```
 
 ## 本地开发（macOS）
@@ -66,13 +71,15 @@ models/                    # 本地开发模型目录（不入库，运行时可
 需要 Xcode Command Line Tools、Rust（≥1.90）、cmake、Node.js。
 
 ```bash
+git submodule update --init --recursive   # 拉取 third_party/qwentts 及其 ggml 子模块
 cd desktop
 npm install
 npm run dev        # 或 npx tauri dev
 ```
 
-首次运行后在右上角「设置 → 模型文件」中下载模型（默认勾选 Whisper + ZipVoice，约 690MB）；
-模型存放在应用数据目录（也可以在仓库 `models/` 下放置同名文件供开发使用）。
+首次运行后在右上角「设置 → 模型文件」中下载模型（默认勾选 Whisper + Qwen3-TTS，合计约 2GB；切换到 ZipVoice 引擎则 Whisper + ZipVoice 约 690MB）；
+模型存放在应用数据目录（也可以在仓库 `models/` 下放置同名文件供开发使用，Qwen3-TTS 放在 `models/qwen3tts/`）。
+`build.rs` 会用 CMake 构建 `third_party/qwentts` 共享库并复制到 `target/<profile>/qwen3tts-lib` 与 `models/qwen3tts-lib`（打包为 Tauri 资源）。
 
 打包 macOS 应用：`npx tauri build`。
 
@@ -90,6 +97,7 @@ Tauri 不支持从 macOS 交叉编译 Windows，需要推送到 GitHub 后用 `w
 ## 模型与许可
 
 - whisper.cpp：MIT；Whisper 模型权重：MIT；ggml-medium-q5_0 来自 `ggerganov/whisper.cpp`
+- Qwen3-TTS：模型权重 Apache-2.0（`Serveurperso/Qwen3-TTS-GGUF`：`qwen-talker-1.7b-base-Q4_K_M.gguf` + `qwen-tokenizer-12hz-Q8_0.gguf`）；推理库 `ServeurpersoCom/qwentts.cpp` 与 `ggml` fork 为 MIT（固定 commit `f7e9ad5` / `9b044a1d`，见 `desktop/src-tauri/third_party/qwentts`）
 - ZipVoice：Apache-2.0；ONNX 导出（int8，`encoder.int8.onnx` + `decoder.int8.onnx`）来自 `k2-fsa/sherpa-onnx` 的 `sherpa-onnx-zipvoice-distill-int8-zh-en-emilia` 发布包
 - Vocos 声码器 `vocos_24khz.onnx`（MIT）与英文词典 `lexicon-en-us.txt` 来自 `k2-fsa/sherpa-onnx`
 - 默认语音仍可使用系统自带语音（macOS `say` / Windows SAPI），Piper ONNX 为可选模型

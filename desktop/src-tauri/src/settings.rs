@@ -12,6 +12,8 @@ pub const DEFAULT_HOTKEY: &str = "Ctrl+Space";
 pub struct Settings {
     /// Global shortcut in tauri accelerator syntax, e.g. "Ctrl+Space".
     pub hotkey: String,
+    /// Input device name for recording; empty means follow the system default microphone.
+    pub input_device: String,
     /// Global shortcut that synthesizes the current text and sends it to the mic device.
     /// Empty means disabled.
     pub send_hotkey: String,
@@ -29,12 +31,19 @@ pub struct Settings {
     /// Local SOCKS5 proxy port on 127.0.0.1 used for model downloads.
     /// Empty means no proxy (direct connection). Defaults to 7890.
     pub proxy_port: String,
+    /// ZipVoice zero-shot cloning speaking speed (smaller = slower).
+    pub zipvoice_speed: f32,
+    /// ZipVoice classifier-free guidance (1.0 = off, larger = closer to prompt).
+    pub zipvoice_guidance: f32,
+    /// Zero-shot cloning engine for "我的音色": "qwen3" (default) or "zipvoice".
+    pub clone_engine: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             hotkey: DEFAULT_HOTKEY.to_string(),
+            input_device: String::new(),
             send_hotkey: String::new(),
             mode: "hold".to_string(),
             auto_copy: true,
@@ -43,6 +52,9 @@ impl Default for Settings {
             output_device: String::new(),
             floating: true,
             proxy_port: "7890".to_string(),
+            zipvoice_speed: crate::zipvoice::DEFAULT_SPEED,
+            zipvoice_guidance: crate::zipvoice::DEFAULT_GUIDANCE,
+            clone_engine: "qwen3".to_string(),
         }
     }
 }
@@ -53,12 +65,28 @@ impl Settings {
         if self.hotkey.is_empty() {
             self.hotkey = DEFAULT_HOTKEY.to_string();
         }
+        self.input_device = self.input_device.trim().to_string();
         self.send_hotkey = self.send_hotkey.trim().to_string();
         if self.mode != "continuous" {
             self.mode = "hold".to_string();
         }
         self.output_device = self.output_device.trim().to_string();
         self.proxy_port = self.proxy_port.trim().to_string();
+        if self.clone_engine != "zipvoice" {
+            self.clone_engine = "qwen3".to_string();
+        }
+        if !self.zipvoice_speed.is_finite() {
+            self.zipvoice_speed = crate::zipvoice::DEFAULT_SPEED;
+        }
+        self.zipvoice_speed = self
+            .zipvoice_speed
+            .clamp(crate::zipvoice::MIN_SPEED, crate::zipvoice::MAX_SPEED);
+        if !self.zipvoice_guidance.is_finite() {
+            self.zipvoice_guidance = crate::zipvoice::DEFAULT_GUIDANCE;
+        }
+        self.zipvoice_guidance = self
+            .zipvoice_guidance
+            .clamp(crate::zipvoice::MIN_GUIDANCE, crate::zipvoice::MAX_GUIDANCE);
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -85,6 +113,17 @@ pub fn proxy_url(app: &AppHandle) -> Option<String> {
     } else {
         Some(format!("socks5h://127.0.0.1:{port}"))
     }
+}
+
+/// Currently selected cloning engine ("qwen3" or "zipvoice").
+pub fn clone_engine(app: &AppHandle) -> String {
+    use crate::state::AppState;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(s) = state.settings.lock() {
+            return s.clone_engine.clone();
+        }
+    }
+    load(app).clone_engine
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {

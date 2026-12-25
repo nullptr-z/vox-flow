@@ -324,7 +324,7 @@ function fmtDate(ms) {
 
 function updateCorpusButton() {
   const btn = $("corpusRecordBtn");
-  btn.textContent = state.corpusRecording ? "停止并保存" : "开始收录";
+  btn.textContent = state.corpusRecording ? "停止并保存" : "开始录制";
   btn.classList.toggle("recording", state.corpusRecording);
 }
 
@@ -354,13 +354,13 @@ function renderCorpusFiles() {
   if (!state.corpusFiles.length) {
     const empty = document.createElement("div");
     empty.className = "model-note";
-    empty.textContent = "暂无收录（播放要保存的语音时点「开始收录」）";
+    empty.textContent = "还没有录音。播放想保存的语音时，点「开始录制」。";
     list.appendChild(empty);
     updateCorpusEnrollBtn();
     return;
   }
   for (const f of state.corpusFiles) {
-    const title = f.created_ms ? `收录 ${fmtDate(f.created_ms)}` : f.name;
+    const title = f.created_ms ? `录音 ${fmtDate(f.created_ms)}` : f.name;
     const dur = f.duration_secs ? `${f.duration_secs.toFixed(1)}s` : "未知时长";
     const note = `${dur} · ${fmtSize(f.size_bytes)} · ${f.name}`;
     const row = makeModelRow(title, note);
@@ -422,15 +422,15 @@ async function loadCorpusStatus() {
     const onWindows = /Windows/i.test(navigator.userAgent || "");
     $("corpusNote").textContent = available
       ? onWindows
-        ? "从当前默认输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。"
-        : "从当前输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。首次使用请允许「录制系统音频」权限（macOS 14.2+）。"
-      : "当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ 与 Windows 支持）；可安装虚拟声卡后通过录音设备使用。";
+        ? "录制电脑正在播放的声音，比如微信语音。点「开始录制」后播放要保存的语音，再点「停止并保存」。勾选多段录音可以合并创建成一个音色，总长建议 3–10 秒（最长 15 秒），对应的文字会自动识别。"
+        : "录制电脑正在播放的声音，比如微信语音。点「开始录制」后播放要保存的语音，再点「停止并保存」。勾选多段录音可以合并创建成一个音色，总长建议 3–10 秒（最长 15 秒），对应的文字会自动识别。首次使用请允许「录制系统音频」权限（macOS 14.2 及以上）。"
+      : "当前系统不能直接录制电脑里播放的声音（仅 macOS 14.2 及以上和 Windows 支持）；可以先装一个虚拟声卡，再用录音的方式创建音色。";
   } catch (_) {}
 }
 
 async function toggleCorpusRecording() {
   if (state.corpusRecording) {
-    setCorpusStatus("正在保存收录…", "busy");
+    setCorpusStatus("正在保存录音…", "busy");
     try {
       const f = await invoke("stop_corpus_recording");
       state.corpusRecording = false;
@@ -446,13 +446,13 @@ async function toggleCorpusRecording() {
       setCorpusStatus(String(e), "error");
     }
   } else {
-    setCorpusStatus("正在启动收录…", "busy");
+    setCorpusStatus("正在准备录制…", "busy");
     try {
       await invoke("start_corpus_recording");
       state.corpusRecording = true;
       startCorpusTimer(0);
       updateCorpusButton();
-      setCorpusStatus("正在收录系统输出…播放要保存的语音", "rec");
+      setCorpusStatus("正在录制电脑播放的声音…请播放要保存的语音", "rec");
     } catch (e) {
       state.corpusRecording = false;
       updateCorpusButton();
@@ -465,7 +465,7 @@ async function removeCorpusFile(path) {
   try {
     await invoke("delete_corpus_file", { path });
     state.corpusSelected.delete(path);
-    setCorpusStatus("已删除收录文件", "ok");
+    setCorpusStatus("已删除录音文件", "ok");
     await loadCorpusFiles();
   } catch (e) {
     setCorpusStatus(String(e), "error");
@@ -475,18 +475,33 @@ async function removeCorpusFile(path) {
 async function enrollFromCorpus() {
   if (!state.corpusSelected.size) return;
   $("corpusEnrollBtn").disabled = true;
-  setCorpusStatus("正在识别参考文本并录入音色…", "busy");
+  const paths = [...state.corpusSelected];
+  const language = $("language").value;
   try {
     const name = $("corpusVoiceName").value.trim() || null;
+    setCorpusStatus("正在识别录音里的文字…", "busy");
+    const text = await invoke("preview_reference_text", { paths, language });
+    const edited = await openRefTextModal({
+      title: "核对录音对应的文字",
+      text,
+      confirmLabel: "确认并创建",
+    });
+    if (edited === null) {
+      setCorpusStatus("已取消创建");
+      return;
+    }
+    setCorpusStatus("正在创建音色…", "busy");
     const profile = await invoke("enroll_voice_from_corpus", {
-      paths: [...state.corpusSelected],
+      paths,
       name,
-      language: $("language").value,
+      language,
+      referenceText: edited,
     });
     await loadVoices();
     $("voice").value = `clone:${profile.id}`;
-    setStatus(`已用所选收录录入音色「${profile.name}」`, "ok");
-    setCorpusStatus(`已录入音色「${profile.name}」`, "ok");
+    setStatus(`已用所选录音创建音色「${profile.name}」`, "ok");
+    setCorpusStatus(`已创建音色「${profile.name}」`, "ok");
+    await renderVoiceProfiles();
   } catch (e) {
     setCorpusStatus(String(e), "error");
   } finally {
@@ -494,12 +509,105 @@ async function enrollFromCorpus() {
   }
 }
 
+/* ---------- enrolled voice profiles ---------- */
+
+function setVoiceProfileStatus(message, kind = "") {
+  const el = $("voiceProfileStatus");
+  if (!el) return;
+  el.textContent = message;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+async function renderVoiceProfiles() {
+  const list = $("voiceProfileList");
+  if (!list) return;
+  let profiles = [];
+  try {
+    profiles = await invoke("list_clone_voices");
+  } catch (e) {
+    setVoiceProfileStatus(String(e), "error");
+    return;
+  }
+  list.innerHTML = "";
+  if (!profiles || !profiles.length) {
+    const empty = document.createElement("div");
+    empty.className = "model-note";
+    empty.textContent = "还没有创建音色（可以在上方录制并创建，或点击主界面右上角的「录入我的声音」）";
+    list.appendChild(empty);
+    return;
+  }
+  for (const p of profiles) {
+    const refText = (p.reference_text || "").replace(/\s+/g, " ").trim();
+    const created = p.created_at ? fmtDate(p.created_at) : "";
+    const note = p.legacy
+      ? `旧版音色（需要重新录入才能使用）${created ? ` · ${created}` : ""}`
+      : `${
+          refText ? `${cloneEngineLabel()} 声音克隆 · 录音文字：${refText.slice(0, 60)}` : `${cloneEngineLabel()} 声音克隆`
+        }${created ? ` · ${created}` : ""}`;
+    const row = makeModelRow(p.name, note);
+    if (!p.legacy) {
+      row.appendChild(
+        makeRowButton("使用", async () => {
+          await loadVoices();
+          $("voice").value = `clone:${p.id}`;
+          setStatus(`已选择音色「${p.name}」`, "ok");
+          closeSettings();
+        })
+      );
+    }
+    if (!p.legacy) {
+      row.appendChild(
+        makeRowButton("修改文字", async () => {
+          const edited = await openRefTextModal({
+            title: `修改录音文字 · ${p.name}`,
+            desc: "文字要和录音内容一致，保存后立即生效。",
+            text: p.reference_text || "",
+            confirmLabel: "保存",
+          });
+          if (edited === null) return;
+          try {
+            await invoke("update_voice_reference_text", {
+              id: p.id,
+              referenceText: edited,
+            });
+            setVoiceProfileStatus(`已更新音色「${p.name}」的文字`, "ok");
+            await loadVoices();
+          } catch (e) {
+            setVoiceProfileStatus(String(e), "error");
+          }
+          await renderVoiceProfiles();
+        })
+      );
+    }
+    row.appendChild(makeRowButton("删除", () => removeVoiceProfile(p)));
+    list.appendChild(row);
+  }
+}
+
+async function removeVoiceProfile(p) {
+  setVoiceProfileStatus("正在删除音色…", "busy");
+  try {
+    await invoke("delete_clone_voice", { id: p.id });
+    const wasSelected = $("voice").value === `clone:${p.id}`;
+    await loadVoices();
+    if (wasSelected) {
+      $("voice").value = "";
+      applyLanguageVoice();
+    }
+    setVoiceProfileStatus(`已删除音色「${p.name}」`, "ok");
+    setStatus(`已删除音色「${p.name}」`, "ok");
+  } catch (e) {
+    setVoiceProfileStatus(String(e), "error");
+  }
+  await renderVoiceProfiles();
+}
+
 /* ---------- settings modal ---------- */
 
 const SETTINGS_TABS = {
-  general: { title: "通用", subtitle: "快捷键、悬浮窗与音频输出" },
+  general: { title: "通用", subtitle: "快捷键、悬浮窗与声音" },
   models: { title: "模型与语音", subtitle: "转写、音色克隆与可选合成语音模型" },
-  clone: { title: "克隆音源", subtitle: "收录系统正在播放的声音，用于提取音色" },
+  clone: { title: "我的音色", subtitle: "录制声音，创建和管理我的音色" },
 };
 
 function switchSettingsTab(tab) {
@@ -536,11 +644,18 @@ async function openSettings() {
   setModelStatus("");
   setModelFileStatus("");
   setCorpusStatus("");
+  setVoiceProfileStatus("");
   setProxyStatus("");
   setSettingsWindow(true);
   await loadOutputDevices();
+  await loadInputDevices();
   renderSettings();
-  await Promise.all([loadModelFiles(), renderPiperSection(), loadCorpusStatus()]);
+  await Promise.all([
+    loadModelFiles(),
+    renderPiperSection(),
+    loadCorpusStatus(),
+    renderVoiceProfiles(),
+  ]);
 }
 
 function closeSettings() {

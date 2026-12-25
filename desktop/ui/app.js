@@ -159,7 +159,7 @@ async function handleTranscription(res, opts = {}) {
     setStatus([...steps, "正在合成…"].join(" · "), "busy");
     const ok = await doSynthesize(text);
     if (ok) {
-      steps.push(state.settings.output_to_mic ? "已输出到麦克风设备" : "正在播放");
+      steps.push(state.settings.output_to_mic ? "已送到虚拟声卡" : "正在播放");
       setDot("ok");
       setStatus(steps.join(" · "), "ok");
     }
@@ -296,7 +296,7 @@ async function initEvents() {
     } else if (st === "speaking") {
       setDot("ok");
       setStatus(
-        state.settings.output_to_mic ? "正在输出到麦克风设备…" : "正在播放…",
+        state.settings.output_to_mic ? "正在送到虚拟声卡…" : "正在播放…",
         "ok"
       );
     } else if (st === "idle") {
@@ -401,7 +401,7 @@ async function init() {
     if (ok) {
       setDot("ok");
       setStatus(
-        state.settings.output_to_mic ? "正在输出到麦克风设备" : "正在播放",
+        state.settings.output_to_mic ? "正在送到虚拟声卡" : "正在播放",
         "ok"
       );
     }
@@ -445,9 +445,46 @@ async function init() {
   $("outputDevice").addEventListener("change", (e) =>
     patchSettings({ output_device: e.target.value })
   );
+  $("inputDevice").addEventListener("change", (e) =>
+    patchSettings({ input_device: e.target.value })
+  );
   $("proxyPort").addEventListener("change", (e) => saveProxyPort(e.target.value));
+  document.querySelectorAll(".engine-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const engine = btn.dataset.engine;
+      if ((state.settings.clone_engine || "qwen3") === engine) return;
+      const ok = await patchSettings({ clone_engine: engine });
+      if (!ok) return;
+      // The required clone model changes with the engine: re-evaluate the
+      // model checklist and default selection, and refresh voice labels.
+      state.modelSelectionInitialized = false;
+      await Promise.all([loadModelFiles(), loadVoices()]);
+      setStatus(`克隆引擎已切换为 ${engine === "zipvoice" ? "ZipVoice" : "Qwen3-TTS"}`, "ok");
+    });
+  });
+  if ($("zipvoiceSpeed")) {
+    $("zipvoiceSpeed").addEventListener("input", (e) => {
+      if ($("zipvoiceSpeedValue")) {
+        $("zipvoiceSpeedValue").textContent = `${Number(e.target.value).toFixed(2)}×`;
+      }
+    });
+    $("zipvoiceSpeed").addEventListener("change", (e) =>
+      patchSettings({ zipvoice_speed: Number(e.target.value) })
+    );
+  }
+  if ($("zipvoiceGuidance")) {
+    $("zipvoiceGuidance").addEventListener("input", (e) => {
+      if ($("zipvoiceGuidanceValue")) {
+        $("zipvoiceGuidanceValue").textContent = Number(e.target.value).toFixed(2);
+      }
+    });
+    $("zipvoiceGuidance").addEventListener("change", (e) =>
+      patchSettings({ zipvoice_guidance: Number(e.target.value) })
+    );
+  }
 
   await loadSettings();
+  wireRefTextModal();
   // If the webview reloaded while the settings view was open, shrink back.
   invoke("set_settings_window", { open: false }).catch(() => {});
   await loadOutputDevices();

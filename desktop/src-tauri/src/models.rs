@@ -55,6 +55,18 @@ const ZIPVOICE_TOTAL_DOWNLOAD: u64 = ZIPVOICE_ARCHIVE_SIZE
     + ZIPVOICE_VOCODER_SIZE
     + ZIPVOICE_LEXICON_EN_SIZE;
 
+const QWEN3TTS_TOKENIZER_SIZE: u64 = 291_150_624;
+const QWEN3TTS_TOKENIZER_SHA256: &str =
+    "1883beeed99348fc35e23dd225e9082f93f6f8c109330a33d935baa8acdbfd94";
+const QWEN3TTS_TALKER_SIZE: u64 = 1_219_245_248;
+const QWEN3TTS_TALKER_SHA256: &str =
+    "ea393ebaf2167ea23ce9fc18b093822851358a950d7075cd47ab4f6ce23e887d";
+const QWEN3TTS_URLS: &[&str] = &[
+    "https://hf-mirror.com/Serveurperso/Qwen3-TTS-GGUF/resolve/main/",
+    "https://huggingface.co/Serveurperso/Qwen3-TTS-GGUF/resolve/main/",
+];
+const QWEN3TTS_TOTAL_DOWNLOAD: u64 = QWEN3TTS_TOKENIZER_SIZE + QWEN3TTS_TALKER_SIZE;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelFileInfo {
     pub id: String,
@@ -170,7 +182,40 @@ pub fn find_zipvoice(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|d| zipvoice_dir_valid(d))
 }
 
+fn qwen3tts_dir_valid(dir: &Path) -> bool {
+    crate::qwen3tts::MODEL_FILES
+        .iter()
+        .all(|f| dir.join(f).is_file())
+}
+
+pub fn find_qwen3tts(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("VOX_FLOW_QWEN3TTS_DIR") {
+        let dir = PathBuf::from(dir);
+        if qwen3tts_dir_valid(&dir) {
+            return Some(dir);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("qwen3tts"));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join("qwen3tts"));
+        candidates.push(dir.join("qwen3tts"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("qwen3tts"));
+            candidates.push(dir.join("qwen3tts"));
+        }
+    }
+    candidates.push(crate::state::repo_root().join("models").join("qwen3tts"));
+    candidates.into_iter().find(|d| qwen3tts_dir_valid(d))
+}
+
 pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
+    let engine = crate::settings::clone_engine(app);
+    let qwen_selected = engine != "zipvoice";
     let mut out = vec![
         ModelFileInfo {
             id: "whisper".to_string(),
@@ -181,12 +226,21 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             installed: find_whisper(app).is_some(),
         },
         ModelFileInfo {
-            id: "zipvoice".to_string(),
-            label: "ZipVoice 零样本克隆模型".to_string(),
-            note: "encoder + decoder + vocos + 词典 · 下载约 170MB · 音色克隆必需"
+            id: "qwen3tts".to_string(),
+            label: "Qwen3-TTS 零样本克隆模型（高音质）".to_string(),
+            note: "1.7B Base Q4_K_M + 12Hz tokenizer · 约 1.5GB · 克隆引擎选 Qwen3-TTS 时必需"
                 .to_string(),
             group: "音色克隆".to_string(),
-            required: true,
+            required: qwen_selected,
+            installed: find_qwen3tts(app).is_some(),
+        },
+        ModelFileInfo {
+            id: "zipvoice".to_string(),
+            label: "ZipVoice 零样本克隆模型（轻量）".to_string(),
+            note: "encoder + decoder + vocos + 词典 · 下载约 170MB · 克隆引擎选 ZipVoice 时必需"
+                .to_string(),
+            group: "音色克隆".to_string(),
+            required: !qwen_selected,
             installed: find_zipvoice(app).is_some(),
         },
     ];
@@ -615,6 +669,62 @@ fn download_zipvoice(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn download_qwen3tts(app: &AppHandle) -> Result<(), String> {
+    let dir = models_dir(app)?.join("qwen3tts");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
+    let id = "qwen3tts";
+    emit_progress(
+        app,
+        id,
+        "start",
+        0,
+        "正在下载 Qwen3-TTS 克隆模型（约 1.5GB）…",
+    );
+    let parts: [(&str, u64, &str); 2] = [
+        (
+            crate::qwen3tts::TOKENIZER_FILE,
+            QWEN3TTS_TOKENIZER_SIZE,
+            QWEN3TTS_TOKENIZER_SHA256,
+        ),
+        (
+            crate::qwen3tts::TALKER_FILE,
+            QWEN3TTS_TALKER_SIZE,
+            QWEN3TTS_TALKER_SHA256,
+        ),
+    ];
+    let mut done_before = 0u64;
+    for (index, (name, size, sha)) in parts.iter().enumerate() {
+        let tmp = dir.join(format!("{name}.part"));
+        let urls: Vec<String> = QWEN3TTS_URLS
+            .iter()
+            .map(|base| format!("{base}{name}"))
+            .collect();
+        download_from_mirrors(
+            app,
+            id,
+            &urls,
+            &tmp,
+            done_before,
+            QWEN3TTS_TOTAL_DOWNLOAD,
+            name,
+        )?;
+        let check_percent = if index == 0 { 19 } else { 99 };
+        emit_progress(app, id, "progress", check_percent, &format!("正在校验 {name}…"));
+        if let Err(e) = verify_file(&tmp, *size, sha, name) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        let dest = dir.join(name);
+        if dest.exists() {
+            let _ = std::fs::remove_file(&dest);
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
+        done_before += *size;
+    }
+    emit_progress(app, id, "done", 100, "Qwen3-TTS 模型已安装");
+    Ok(())
+}
+
 fn download_piper(app: &AppHandle, _id: &str, preset_id: &str) -> Result<(), String> {
     // piper_store emits start/progress/done events under `piper:<preset_id>`.
     crate::piper::download_preset(app, preset_id).map(|_| ())
@@ -624,6 +734,9 @@ fn download_piper(app: &AppHandle, _id: &str, preset_id: &str) -> Result<(), Str
 pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     if id == "whisper" {
         return download_whisper(app);
+    }
+    if id == "qwen3tts" {
+        return download_qwen3tts(app);
     }
     if id == "zipvoice" {
         return download_zipvoice(app);

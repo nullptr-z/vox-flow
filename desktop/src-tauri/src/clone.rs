@@ -182,10 +182,85 @@ pub fn delete_profile(app: &AppHandle, id: &str) -> Result<(), String> {
             }
         }
     }
+    let _ = std::fs::remove_file(dir.join(format!("{id}.spk")));
+    let _ = std::fs::remove_file(dir.join(format!("{id}.rvq")));
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("删除音色失败: {e}")),
+    }
+}
+
+/// Load (or lazily extract and cache) the Qwen3-TTS speaker embedding for a
+/// profile in `voices/<id>.spk` (raw little-endian f32 values).
+pub fn qwen3_speaker_embedding(
+    app: &AppHandle,
+    state: &AppState,
+    profile: &VoiceProfile,
+) -> Result<Vec<f32>, String> {
+    let id = sanitize_id(&profile.id).ok_or_else(|| "音色 ID 非法".to_string())?;
+    let dir = voices_dir(app)?;
+    let spk_path = dir.join(format!("{id}.spk"));
+    if let Ok(bytes) = std::fs::read(&spk_path) {
+        if bytes.len() == crate::qwen3tts::SPK_DIM * 4 {
+            let vals: Vec<f32> = bytes
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                .collect();
+            if vals.iter().all(|v| v.is_finite()) {
+                return Ok(vals);
+            }
+        }
+    }
+    let wav_path = dir.join(&profile.reference_audio);
+    let pcm = load_reference_clip(&wav_path)?;
+    let emb = crate::state::with_qwen3_engine(app, state, |engine| {
+        engine.extract_voice_ref(&pcm)
+    })?;
+    if emb.len() != crate::qwen3tts::SPK_DIM {
+        return Err(format!(
+            "提取的音色向量维度异常（{}，期望 {}），请检查 Qwen3-TTS 模型版本",
+            emb.len(),
+            crate::qwen3tts::SPK_DIM
+        ));
+    }
+    let mut bytes = Vec::with_capacity(emb.len() * 4);
+    for v in &emb {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let _ = std::fs::write(&spk_path, bytes);
+    Ok(emb)
+}
+
+/// Strip leading/trailing silence from a 24 kHz clip. Long pauses dilute the
+/// reference speaking-rate estimate and make ZipVoice align text to silence.
+fn trim_silence(pcm: &[f32]) -> Vec<f32> {
+    const FRAME: usize = (SR as usize * 20) / 1000; // 20 ms
+    if pcm.len() <= FRAME * 2 {
+        return pcm.to_vec();
+    }
+    let rms: Vec<f32> = pcm
+        .chunks(FRAME)
+        .map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt())
+        .collect();
+    let peak = rms.iter().copied().fold(0f32, f32::max);
+    if peak <= 0.0 {
+        return pcm.to_vec();
+    }
+    let threshold = (peak * 0.03).max(0.001);
+    let Some(first) = rms.iter().position(|&r| r > threshold) else {
+        return pcm.to_vec();
+    };
+    let Some(last) = rms.iter().rposition(|&r| r > threshold) else {
+        return pcm.to_vec();
+    };
+    let pad = (SR as usize * 80) / 1000; // 80 ms padding
+    let start = (first * FRAME).saturating_sub(pad);
+    let end = ((last + 1) * FRAME + pad).min(pcm.len());
+    if end > start {
+        pcm[start..end].to_vec()
+    } else {
+        pcm.to_vec()
     }
 }
 
@@ -202,7 +277,7 @@ fn load_reference_clip(path: &Path) -> Result<Vec<f32>, String> {
     if pcm.is_empty() {
         return Err(format!("音频文件为空: {}", path.display()));
     }
-    Ok(pcm)
+    Ok(trim_silence(&pcm))
 }
 
 /// Enroll a single reference recording.
@@ -212,6 +287,7 @@ pub fn enroll(
     audio_path: &Path,
     name: Option<String>,
     language: &str,
+    reference_text: Option<String>,
 ) -> Result<VoiceProfileSummary, String> {
     if !audio_path.is_file() {
         return Err(format!("找不到参考音频: {}", audio_path.display()));
@@ -233,18 +309,12 @@ pub fn enroll(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("我的音色")
         .to_string();
-    save_profile(app, state, &pcm, name, &fallback, language)
+    save_profile(app, state, &pcm, name, &fallback, language, reference_text)
 }
 
 /// Enroll a voice from multiple recordings (e.g. captured chat voice messages),
 /// concatenating them with a short silence gap as the clone prompt.
-pub fn enroll_paths(
-    app: &AppHandle,
-    state: &AppState,
-    paths: &[PathBuf],
-    name: Option<String>,
-    language: &str,
-) -> Result<VoiceProfileSummary, String> {
+fn load_merged_clips(paths: &[PathBuf]) -> Result<Vec<f32>, String> {
     if paths.is_empty() {
         return Err("请选择至少一段收录音频".to_string());
     }
@@ -263,6 +333,10 @@ pub fn enroll_paths(
             ));
         }
     }
+    Ok(pcm)
+}
+
+fn validate_total_duration(pcm: &[f32]) -> Result<(), String> {
     let duration = pcm.len() as f64 / SR as f64;
     if duration < MIN_REFERENCE_SECS {
         return Err(format!("参考音频太短，{MIN_PROMPT_HINT}"));
@@ -273,13 +347,89 @@ pub fn enroll_paths(
             duration, MAX_TOTAL_SECS
         ));
     }
+    Ok(())
+}
+
+pub fn enroll_paths(
+    app: &AppHandle,
+    state: &AppState,
+    paths: &[PathBuf],
+    name: Option<String>,
+    language: &str,
+    reference_text: Option<String>,
+) -> Result<VoiceProfileSummary, String> {
+    let pcm = load_merged_clips(paths)?;
+    validate_total_duration(&pcm)?;
     let fallback = paths[0]
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("我的音色")
         .to_string();
-    save_profile(app, state, &pcm, name, &fallback, language)
+    save_profile(
+        app,
+        state,
+        &pcm,
+        name,
+        &fallback,
+        language,
+        reference_text,
+    )
+}
+
+/// Transcribe a reference clip (or merged corpus clips) without saving a profile.
+pub fn preview_reference_text(
+    app: &AppHandle,
+    state: &AppState,
+    audio_path: Option<&Path>,
+    paths: &[PathBuf],
+    language: &str,
+) -> Result<String, String> {
+    let pcm = if let Some(path) = audio_path {
+        let pcm = load_reference_clip(path)?;
+        let duration = pcm.len() as f64 / SR as f64;
+        if duration < MIN_REFERENCE_SECS {
+            return Err(format!("参考音频太短，{MIN_PROMPT_HINT}"));
+        }
+        if duration > MAX_REFERENCE_SECS {
+            return Err(format!(
+                "参考音频过长（{:.1} 秒，最长 {:.0} 秒），{MIN_PROMPT_HINT}",
+                duration, MAX_REFERENCE_SECS
+            ));
+        }
+        pcm
+    } else {
+        let pcm = load_merged_clips(paths)?;
+        validate_total_duration(&pcm)?;
+        pcm
+    };
+    transcribe_reference(app, state, &pcm, language)
+}
+
+/// Update the reference transcript of an existing profile (e.g. after manual
+/// correction of Whisper errors).
+pub fn update_reference_text(
+    app: &AppHandle,
+    id: &str,
+    reference_text: &str,
+) -> Result<VoiceProfileSummary, String> {
+    let id = sanitize_id(id).ok_or_else(|| "音色 ID 非法".to_string())?;
+    let text = reference_text.trim().to_string();
+    if text.is_empty() {
+        return Err("参考文本不能为空".to_string());
+    }
+    let dir = voices_dir(app)?;
+    let path = dir.join(format!("{id}.json"));
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("读取音色档案失败: {e}"))?;
+    let mut profile: VoiceProfile =
+        serde_json::from_str(&raw).map_err(|e| format!("音色档案格式错误: {e}"))?;
+    if !profile.has_reference() || !dir.join(&profile.reference_audio).is_file() {
+        return Err(LEGACY_ERROR.to_string());
+    }
+    profile.reference_text = text;
+    let json = serde_json::to_string(&profile).map_err(|e| format!("序列化音色失败: {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("保存音色失败: {e}"))?;
+    Ok(VoiceProfileSummary::from(&profile))
 }
 
 fn transcribe_reference(
@@ -306,8 +456,12 @@ fn save_profile(
     name: Option<String>,
     fallback: &str,
     language: &str,
+    reference_text: Option<String>,
 ) -> Result<VoiceProfileSummary, String> {
-    let reference_text = transcribe_reference(app, state, pcm, language)?;
+    let reference_text = match reference_text {
+        Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+        _ => transcribe_reference(app, state, pcm, language)?,
+    };
 
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

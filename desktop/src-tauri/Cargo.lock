@@ -4926,10 +4926,12 @@ version = "0.1.12"
 dependencies = [
  "arboard",
  "character_converter",
+ "cmake",
  "cpal",
  "espeak-rs",
  "espeak-rs-sys",
  "libc",
+ "libloading 0.9.1",
  "objc2",
  "objc2-core-audio",
  "objc2-core-audio-types",

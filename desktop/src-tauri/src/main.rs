@@ -13,6 +13,7 @@ mod onnx;
 mod piper;
 mod piper_store;
 mod player;
+mod qwen3tts;
 mod recorder;
 mod resample;
 mod settings;
@@ -157,6 +158,8 @@ fn main() {
             save_settings,
             get_status,
             list_output_devices,
+            list_input_devices,
+            default_input_device_name,
             show_main_window,
             set_settings_window,
             toggle_recording,
@@ -172,6 +175,7 @@ fn main() {
             reveal_output,
             list_voices,
             enroll_voice,
+            update_voice_reference_text,
             list_clone_voices,
             delete_clone_voice,
             pick_piper_model,
@@ -189,6 +193,7 @@ fn main() {
             list_corpus_files,
             delete_corpus_file,
             enroll_voice_from_corpus,
+            preview_reference_text,
             open_corpus_dir
         ])
         .build(tauri::generate_context!())

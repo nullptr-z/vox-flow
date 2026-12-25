@@ -167,6 +167,17 @@ pub fn list_output_devices() -> Vec<String> {
     crate::player::list_output_devices()
 }
 
+/// Name of the system default microphone (empty string when none is available).
+#[tauri::command(async)]
+pub fn default_input_device_name() -> String {
+    crate::recorder::default_input_device_name().unwrap_or_default()
+}
+
+#[tauri::command(async)]
+pub fn list_input_devices() -> Vec<String> {
+    crate::recorder::list_input_devices()
+}
+
 /// Copy text to the system clipboard.
 #[tauri::command(async)]
 pub fn copy_to_clipboard(text: String) -> Result<(), String> {
@@ -194,11 +205,29 @@ pub fn enroll_voice(
     audio_path: String,
     name: Option<String>,
     language: Option<String>,
+    reference_text: Option<String>,
 ) -> Result<crate::clone::VoiceProfileSummary, String> {
     let language = language
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "zh".to_string());
-    crate::clone::enroll(&app, &state, Path::new(&audio_path), name, &language)
+    crate::clone::enroll(
+        &app,
+        &state,
+        Path::new(&audio_path),
+        name,
+        &language,
+        reference_text,
+    )
+}
+
+/// Update a profile's reference transcript after manual correction.
+#[tauri::command(async)]
+pub fn update_voice_reference_text(
+    app: AppHandle,
+    id: String,
+    reference_text: String,
+) -> Result<crate::clone::VoiceProfileSummary, String> {
+    crate::clone::update_reference_text(&app, &id, &reference_text)
 }
 
 #[tauri::command(async)]

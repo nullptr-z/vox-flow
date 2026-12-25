@@ -132,19 +132,35 @@ impl Vad {
 
 /// Start continuous listening.
 /// `on_speech(true/false)` fires when speech begins/ends; `on_chunk` receives each utterance.
-pub fn start<F, G>(on_chunk: F, on_speech: G) -> Result<Continuous, String>
+/// `input_device` selects the microphone; `None` or an empty name uses the system default.
+pub fn start<F, G>(on_chunk: F, on_speech: G, input_device: Option<String>) -> Result<Continuous, String>
 where
     F: Fn(Vec<f32>, u32) + Send + 'static,
     G: Fn(bool) + Send + 'static,
 {
+    let selected = input_device
+        .map(|name| name.trim().to_string())
+        .filter(|name| !name.is_empty());
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
     let handle = std::thread::spawn(move || {
         let host = cpal::default_host();
-        let Some(device) = host.default_input_device() else {
-            let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
-            return;
+        let device = match selected.as_deref() {
+            Some(name) => match crate::recorder::find_input_device(&host, name) {
+                Ok(device) => device,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            },
+            None => match host.default_input_device() {
+                Some(device) => device,
+                None => {
+                    let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
+                    return;
+                }
+            },
         };
         let supported = match device.default_input_config() {
             Ok(c) => c,

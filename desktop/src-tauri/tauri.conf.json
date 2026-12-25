@@ -51,7 +51,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../models/espeak-ng-data": "espeak-ng-data"
+      "../../models/espeak-ng-data": "espeak-ng-data",
+      "../../models/qwen3tts-lib": "qwen3tts-lib"
     },
     "windows": {
       "webviewInstallMode": {

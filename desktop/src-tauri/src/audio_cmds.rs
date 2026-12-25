@@ -36,7 +36,12 @@ pub fn start_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         return Err("请先停止持续监听".to_string());
     }
     stop_player(&state);
-    let recording = crate::recorder::start()?;
+    let input_device = state
+        .settings
+        .lock()
+        .map(|s| s.input_device.clone())
+        .unwrap_or_default();
+    let recording = crate::recorder::start(Some(input_device.as_str()))?;
     *guard = Some(recording);
     drop(guard);
     emit_status(&app, &state, "recording");
@@ -146,6 +151,11 @@ pub fn start_continuous(
     let app_speech = app.clone();
     let alive_chunk = alive.clone();
     let alive_speech = alive.clone();
+    let input_device = state
+        .settings
+        .lock()
+        .map(|s| s.input_device.clone())
+        .unwrap_or_default();
     let continuous = crate::continuous::start(
         move |samples, rate| {
             if alive_chunk.load(Ordering::Relaxed) {
@@ -167,6 +177,7 @@ pub fn start_continuous(
                 }
             }
         },
+        Some(input_device),
     )?;
 
     state.speech_active.store(false, Ordering::Relaxed);
@@ -227,18 +238,32 @@ pub fn synthesize(
             .map(|s| !s.output_device.trim().is_empty())
             .unwrap_or(false);
         if !has_device {
-            return Err("请先在设置中选择输出到麦克风的设备".to_string());
+            return Err("请先在设置里选好虚拟声卡（输出到麦克风）".to_string());
         }
     }
     let voice = voice.filter(|v| !v.trim().is_empty());
 
-    // Reuse the last synthesis for identical text / voice / language instead of
+    let (zipvoice_speed, zipvoice_guidance, clone_engine) = state
+        .settings
+        .lock()
+        .map(|s| (s.zipvoice_speed, s.zipvoice_guidance, s.clone_engine.clone()))
+        .unwrap_or_else(|_| {
+            (
+                crate::zipvoice::DEFAULT_SPEED,
+                crate::zipvoice::DEFAULT_GUIDANCE,
+                "qwen3".to_string(),
+            )
+        });
+    // Reuse the last synthesis for identical text / voice / language / speed / engine instead of
     // regenerating the wav on every "朗读" or send-key press.
     let cache_key = format!(
-        "{}\u{1f}{}\u{1f}{}",
+        "{}\u{1f}{}\u{1f}{}\u{1f}{:.2}\u{1f}{:.2}\u{1f}{}",
         language,
         voice.as_deref().unwrap_or(""),
-        text
+        text,
+        zipvoice_speed,
+        zipvoice_guidance,
+        clone_engine
     );
     let cached = state.synth_cache.lock().ok().and_then(|cache| {
         cache
@@ -266,25 +291,41 @@ pub fn synthesize(
             with_piper_engine(&app, &state, id, |engine| engine.synthesize(&text))?;
         crate::clone::write_wav(&out_path, &samples, rate)?;
     } else if let Some(id) = voice.as_deref().and_then(|v| v.strip_prefix("clone:")) {
-        // Zero-shot cloning: synthesize directly from the saved reference
-        // audio + transcript with ZipVoice.
         let profile = crate::clone::load_profile(&app, id)?;
-        let voices_dir = app
-            .path()
-            .app_config_dir()
-            .map_err(|e| format!("无法获取配置目录: {e}"))?
-            .join("voices");
-        let ref_path = voices_dir.join(&profile.reference_audio);
-        let (mono, rate) = crate::stt::decode_mono(&ref_path)?;
-        let pcm = if rate == crate::zipvoice::SR {
-            mono
+        if clone_engine == "zipvoice" {
+            // Zero-shot cloning with ZipVoice: synthesize directly from the saved
+            // reference audio + transcript.
+            let voices_dir = app
+                .path()
+                .app_config_dir()
+                .map_err(|e| format!("无法获取配置目录: {e}"))?
+                .join("voices");
+            let ref_path = voices_dir.join(&profile.reference_audio);
+            let (mono, rate) = crate::stt::decode_mono(&ref_path)?;
+            let pcm = if rate == crate::zipvoice::SR {
+                mono
+            } else {
+                crate::resample::resample_sinc(&mono, rate, crate::zipvoice::SR)
+            };
+            let wav = with_zipvoice_engine(&app, &state, |engine| {
+                engine.synthesize(
+                    &text,
+                    &profile.reference_text,
+                    &pcm,
+                    &language,
+                    zipvoice_speed,
+                    zipvoice_guidance,
+                )
+            })?;
+            crate::clone::write_wav(&out_path, &wav, crate::zipvoice::SR)?;
         } else {
-            crate::resample::resample_sinc(&mono, rate, crate::zipvoice::SR)
-        };
-        let wav = with_zipvoice_engine(&app, &state, |engine| {
-            engine.synthesize(&text, &profile.reference_text, &pcm, &language)
-        })?;
-        crate::clone::write_wav(&out_path, &wav, crate::zipvoice::SR)?;
+            // Zero-shot cloning with Qwen3-TTS Base (x-vector only mode).
+            let spk = crate::clone::qwen3_speaker_embedding(&app, &state, &profile)?;
+            let wav = crate::state::with_qwen3_engine(&app, &state, |engine| {
+                engine.synthesize(&text, &language, &spk)
+            })?;
+            crate::clone::write_wav(&out_path, &wav, crate::qwen3tts::SR)?;
+        }
     } else {
         crate::tts::synthesize(&text, voice.as_deref(), &language, &out_path)?;
     }

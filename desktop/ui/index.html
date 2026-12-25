@@ -23,7 +23,7 @@
             <option value="en">EN</option>
           </select>
           <select id="voice" class="mini-select voice-select" title="输出声音"></select>
-          <button id="enrollBtn" class="icon-btn" title="录入我的声音（选择 3–15 秒清晰的参考音频，自动识别参考文本并保存音色）">
+          <button id="enrollBtn" class="icon-btn" title="录入我的声音（选一段 3–15 秒清晰的说话录音，自动识别文字并保存音色）">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
               <path d="M19 8v6" /><path d="M22 11h-6" />
@@ -88,7 +88,7 @@
         </div>
         <div class="actions">
           <button id="stopBtn" class="btn ghost" hidden>■ 停止</button>
-          <button id="sendBtn" class="btn ghost" disabled title="合成当前文本并输出到所选麦克风设备">发送</button>
+          <button id="sendBtn" class="btn ghost" disabled title="把输入框里的文字用语音念出来，送进选好的虚拟声卡（用于会议或通话中发言）">发送</button>
           <button id="synthBtn" class="btn primary" disabled>朗读</button>
         </div>
       </footer>
@@ -129,7 +129,7 @@
                 <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" />
               </svg>
-              <span>克隆音源</span>
+              <span>我的音色</span>
             </button>
           </nav>
 
@@ -143,7 +143,7 @@
           <header class="settings-head">
             <div class="settings-heading">
               <h2 id="settingsTitle">通用</h2>
-              <p id="settingsSubtitle">快捷键、悬浮窗与音频输出</p>
+              <p id="settingsSubtitle">快捷键、悬浮窗与声音</p>
             </div>
             <button id="settingsClose" class="settings-close" title="完成并关闭设置（Esc）" aria-label="关闭设置">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -160,7 +160,7 @@
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">录制键</span>
-                    <span class="setting-note">按住录音、松开转写；持续监听模式下开始 / 停止监听</span>
+                    <span class="setting-note">按住说话，松开后自动转成文字；持续监听时改为按一下开始、再按一下停止</span>
                   </div>
                   <div class="setting-control">
                     <kbd id="hotkey"></kbd>
@@ -171,7 +171,7 @@
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">发送键</span>
-                    <span class="setting-note">按下后把当前文本合成并发送到所选麦克风设备</span>
+                    <span class="setting-note">按一下，把输入框里的文字用语音念出来，送进下面选好的虚拟声卡，让对方在通话里听到</span>
                   </div>
                   <div class="setting-control">
                     <kbd id="sendHotkey"></kbd>
@@ -182,23 +182,34 @@
               </section>
 
               <section class="modal-section">
-                <div class="modal-section-title">界面与输出</div>
+                <div class="modal-section-title">界面</div>
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">悬浮窗</span>
-                    <span class="setting-note">在桌面显示悬浮状态条，随时查看录音、转写与播放状态</span>
+                    <span class="setting-note">在桌面显示一个小状态条，随时看到「正在录音」「转文字」「播放中」等状态</span>
                   </div>
                   <label class="switch" title="显示桌面悬浮状态条">
                     <input type="checkbox" id="floatingToggle" />
                     <span class="slider"></span>
                   </label>
                 </div>
+              </section>
+
+              <section class="modal-section">
+                <div class="modal-section-title">声音</div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">输入设备(麦克风)</span>
+                    <span id="inputDeviceNote" class="setting-note">录音会使用这里选的麦克风；选「跟随系统默认」时跟着电脑「声音」设置里的默认输入设备走。想用手机当麦克风，先安装好接收软件并开始推流，再在这里选择它</span>
+                  </div>
+                  <select id="inputDevice" class="mini-select device-select" title="录音使用的麦克风"></select>
+                </div>
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">输出到麦克风</span>
-                    <span class="setting-note">转写完成后自动合成语音，并播放到所选的虚拟麦克风设备</span>
+                    <span class="setting-note">会把转换的语音发送到麦克风输入设备；在微信、会议软件里把麦克风选成同一个这个麦克风，可以直接发送语音</span>
                   </div>
-                  <label class="switch" title="转写完成后自动合成语音并输出到所选设备（虚拟麦克风）">
+                  <label class="switch" title="转成文字后自动用语音念出来，并送进所选虚拟声卡（输入设备-麦克风）">
                     <input type="checkbox" id="outputToMic" />
                     <span class="slider"></span>
                   </label>
@@ -206,9 +217,9 @@
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">输出设备</span>
-                    <span class="setting-note">选择用于输出语音的设备（如 BlackHole、VB-Cable）</span>
+                    <span class="setting-note">朗读声音要送到哪里。做「输出到麦克风」时选虚拟声卡：macOS 装 BlackHole，Windows 装 VB-Cable；选好后还要打开上面的开关，朗读声才会送过去。只是自己听就保持「系统默认输出」，声音会从电脑扬声器或耳机出来</span>
                   </div>
-                  <select id="outputDevice" class="mini-select device-select" title="输出设备（虚拟麦克风）"></select>
+                  <select id="outputDevice" class="mini-select device-select" title="朗读声音要送去的设备（虚拟声卡）"></select>
                 </div>
               </section>
             </div>
@@ -229,10 +240,51 @@
               </section>
 
               <section class="modal-section">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">克隆引擎</span>
+                    <span class="setting-note">「我的音色」使用的克隆引擎。Qwen3-TTS 音质更像本人（约 1.5GB，支持显卡加速）；ZipVoice 体积小（约 170MB，用 CPU 即可）</span>
+                  </div>
+                  <div class="setting-control">
+                    <div class="engine-toggle" role="tablist" aria-label="克隆引擎">
+                      <button class="engine-btn" data-engine="qwen3" role="tab" aria-selected="true">Qwen3-TTS</button>
+                      <button class="engine-btn" data-engine="zipvoice" role="tab" aria-selected="false">ZipVoice</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section class="modal-section">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">克隆语速</span>
+                    <span class="setting-note">ZipVoice 引擎的朗读速度（相对参考音频语速），数值越小越慢（默认 0.92；Qwen3-TTS 不使用此项）</span>
+                  </div>
+                  <div class="setting-control">
+                    <input type="range" id="zipvoiceSpeed" class="speed-range" min="0.80" max="1.10" step="0.01" />
+                    <span id="zipvoiceSpeedValue" class="speed-value"></span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="modal-section">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">克隆相似度（CFG）</span>
+                    <span class="setting-note">ZipVoice 引擎的引导强度，1.0 为默认；调到 1.3–1.8 通常更贴近参考音色，过高可能失真或僵硬（Qwen3-TTS 不使用此项）</span>
+                  </div>
+                  <div class="setting-control">
+                    <input type="range" id="zipvoiceGuidance" class="speed-range" min="1.00" max="2.00" step="0.05" />
+                    <span id="zipvoiceGuidanceValue" class="speed-value"></span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="modal-section">
                 <div class="modal-section-head">
                   <div class="modal-section-title">模型文件</div>
                   <p class="modal-desc">
-                    首次使用需下载模型。默认勾选转写与音色克隆必需的模型（Whisper + ZipVoice 零样本克隆）；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
+                    首次使用需下载模型。默认勾选转写与当前克隆引擎所需的模型（Whisper + Qwen3-TTS 或 ZipVoice）；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
                   </p>
                 </div>
                 <div id="modelFileList" class="model-list model-file-list"></div>
@@ -261,25 +313,49 @@
             <div class="settings-panel" data-panel="clone" hidden>
               <section class="modal-section">
                 <div class="modal-section-head">
-                  <div class="modal-section-title">克隆音源收录</div>
+                  <div class="modal-section-title">录制声音，创建音色</div>
                   <p id="corpusNote" class="modal-desc">
-                    从当前输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。勾选多段后会合并为一支参考音频（总长建议 3–10 秒，最长 15 秒），参考文本会自动识别。首次使用请允许「录制系统音频」权限（macOS 14.2+）。
+                    录制电脑正在播放的声音，比如微信语音。点「开始录制」后播放要保存的语音，再点「停止并保存」。勾选多段录音可以合并创建成一个音色，总长建议 3–10 秒（最长 15 秒），对应的文字会自动识别。首次使用请允许「录制系统音频」权限（macOS 14.2 及以上）。
                   </p>
                 </div>
                 <div class="corpus-controls">
-                  <button id="corpusRecordBtn" class="btn ghost">开始收录</button>
+                  <button id="corpusRecordBtn" class="btn ghost">开始录制</button>
                   <span id="corpusTimer" class="rec-time"></span>
                   <span id="corpusStatus" class="status"></span>
                 </div>
                 <div id="corpusList" class="model-list corpus-list"></div>
                 <div class="corpus-foot">
                   <input id="corpusVoiceName" class="mini-input" placeholder="音色名称（可选）" maxlength="32" />
-                  <button id="corpusEnrollBtn" class="btn primary" disabled>合并录入所选为音色</button>
+                  <button id="corpusEnrollBtn" class="btn primary" disabled>用所选录音创建音色</button>
                   <button id="corpusOpenBtn" class="link-btn">打开目录</button>
                 </div>
               </section>
+
+              <section class="modal-section">
+                <div class="modal-section-head">
+                  <div class="modal-section-title">已创建的音色</div>
+                  <p class="modal-desc">
+                    每个音色都会保存一段录音和对应的文字。不再需要的音色可以删除，删除后录音也会一起删除。
+                  </p>
+                </div>
+                <div id="voiceProfileList" class="model-list voice-profile-list"></div>
+                <p id="voiceProfileStatus" class="status"></p>
+              </section>
             </div>
           </div>
+        </div>
+      </div>
+    </div>
+    <div id="refTextModal" class="modal-overlay" hidden>
+      <div class="modal-card ref-text-card">
+        <div id="refTextTitle" class="modal-section-title">核对录音对应的文字</div>
+        <p id="refTextDesc" class="modal-desc">
+          这段文字要和刚才的录音内容一致（数字、英文按实际读法填写）。自动识别可能有误，可以直接修改后保存。
+        </p>
+        <textarea id="refTextField" class="ref-text-input" rows="5" spellcheck="false" placeholder="录音里说了什么…"></textarea>
+        <div class="modal-actions">
+          <button id="refTextCancel" class="btn ghost">取消</button>
+          <button id="refTextConfirm" class="btn primary">确认并创建</button>
         </div>
       </div>
     </div>

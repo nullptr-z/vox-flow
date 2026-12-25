@@ -213,6 +213,7 @@ pub fn enroll_voice_from_corpus(
     paths: Vec<String>,
     name: Option<String>,
     language: Option<String>,
+    reference_text: Option<String>,
 ) -> Result<crate::clone::VoiceProfileSummary, String> {
     let mut resolved = Vec::new();
     for p in &paths {
@@ -221,7 +222,42 @@ pub fn enroll_voice_from_corpus(
     let language = language
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "zh".to_string());
-    crate::clone::enroll_paths(&app, &state, &resolved, name, &language)
+    crate::clone::enroll_paths(
+        &app,
+        &state,
+        &resolved,
+        name,
+        &language,
+        reference_text,
+    )
+}
+
+/// Transcribe a reference clip or corpus selection so the user can review and
+/// correct the text before saving a voice profile.
+#[tauri::command(async)]
+pub fn preview_reference_text(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    audio_path: Option<String>,
+    paths: Option<Vec<String>>,
+    language: Option<String>,
+) -> Result<String, String> {
+    let language = language
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "zh".to_string());
+    let mut resolved = Vec::new();
+    if let Some(list) = paths {
+        for p in &list {
+            resolved.push(crate::corpus::resolve_in_dir(&app, p)?);
+        }
+    }
+    crate::clone::preview_reference_text(
+        &app,
+        &state,
+        audio_path.as_deref().map(Path::new),
+        &resolved,
+        &language,
+    )
 }
 
 #[tauri::command(async)]
