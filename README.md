@@ -16,11 +16,12 @@
 - **录音转写**：whisper.cpp medium（q5_0 量化，约 514MB），中文强制简体、中英混合保留英文
 - **导入音频**：点击右上角上传图标或直接把音频文件拖进窗口（wav/mp3/m4a/aiff/flac/ogg…）
 - **可编辑文本**：转写结果可手动修改后再朗读
-- **我的音色（音色克隆）**：点右上角「录入我的声音」选一段 3–30 秒清晰参考音频（或在设置里把多段收录的语料合并录入），**只做一次**特征提取并保存为小档案（`voices/<id>.json`，256 维音色向量）；之后在声音下拉框「我的音色」里直接选用，任意文字都复用已保存的特征，无需再次克隆
-  - 推理时不需要安装大型克隆模型：基础语音仍由系统 TTS（`say` / SAPI）生成，再用 OpenVoice V2 音色转换模型（ONNX，约 66MB）把音色换成录入的声音
+- **我的音色（零样本语音克隆）**：点右上角「录入我的声音」选一段 3–15 秒清晰参考音频（或在设置里把多段收录的语料合并录入，建议总长 3–10 秒），**只做一次**：自动用 Whisper 识别参考文本，并与参考音频（24kHz WAV）一起保存为音色档案（`voices/<id>.json` + `voices/<id>.wav`）；之后在声音下拉框「我的音色」里直接选用，任意文字都用该参考音色直接合成，无需再次克隆
+  - 使用 ZipVoice 零样本 TTS 模型（ONNX，encoder + decoder + Vocos 声码器 + 中英词典，约 170MB），直接把目标文字合成为参考音色的语音，而不是在系统 TTS 结果上做音色转换
+  - 旧版 OpenVoice 音色档案不含参考音频，无法迁移，会标注「旧版·需重新录入」，重新录入一次即可
 - **开关**：`自动复制`、`自动播放`、`输出到麦克风`、`悬浮窗`，设置持久化到应用配置目录
 - **设置界面**（右上角齿轮）：快捷键、悬浮窗、输出到麦克风、模型文件下载、可选 Piper 语音模型、克隆音源收录统一收纳在设置中，主界面保持简洁
-- **模型按需下载**：安装包不再内置模型文件。首次使用请在「设置 → 模型文件」中一键下载，默认勾选必需项（Whisper 语音识别模型 + OpenVoice 音色克隆模型）；Piper TTS 为可选项，不安装时默认使用系统语音（macOS `say` / Windows SAPI）
+- **模型按需下载**：安装包不再内置模型文件。首次使用请在「设置 → 模型文件」中一键下载，默认勾选必需项（Whisper 语音识别模型 + ZipVoice 零样本克隆模型）；Piper TTS 为可选项，不安装时默认使用系统语音（macOS `say` / Windows SAPI）
 - **克隆音源收录**：从当前输出设备（包括耳机）收录系统正在播放的声音（macOS 14.2+，首次需允许「录制系统音频」权限；Windows 使用 WASAPI loopback 无需额外授权），用于保存微信语音等无法导出的语音作为音色克隆语料；可试听、删除、勾选多段并合并录入为一个音色
 - **后台常驻**：关闭窗口只隐藏到托盘，托盘菜单可显示窗口 / 触发录音 / 退出
 
@@ -51,7 +52,8 @@ desktop/
     ├── src/tts.rs         # macOS say / Windows SAPI 系统语音合成（默认）
     ├── src/piper.rs       # 可选 Piper ONNX 推理引擎
     ├── src/piper_store.rs # Piper 模型存储与预设下载
-    ├── src/clone.rs       # 音色录入（含多文件合并）+ 轻量音色转换（ONNX）
+    ├── src/clone.rs       # 音色录入（自动识别参考文本，含多文件合并）
+    ├── src/zipvoice.rs    # ZipVoice 零样本 TTS 推理（词法词典、梅尔特征、flow matching、Vocos 声码器）
     ├── src/resample.rs    # 音色克隆重采样
     ├── src/Info.plist / Entitlements.plist  # macOS 权限说明
     └── ...
@@ -69,7 +71,7 @@ npm install
 npm run dev        # 或 npx tauri dev
 ```
 
-首次运行后在右上角「设置 → 模型文件」中下载模型（默认勾选 Whisper + OpenVoice，约 580MB）；
+首次运行后在右上角「设置 → 模型文件」中下载模型（默认勾选 Whisper + ZipVoice，约 690MB）；
 模型存放在应用数据目录（也可以在仓库 `models/` 下放置同名文件供开发使用）。
 
 打包 macOS 应用：`npx tauri build`。
@@ -88,6 +90,7 @@ Tauri 不支持从 macOS 交叉编译 Windows，需要推送到 GitHub 后用 `w
 ## 模型与许可
 
 - whisper.cpp：MIT；Whisper 模型权重：MIT；ggml-medium-q5_0 来自 `ggerganov/whisper.cpp`
-- OpenVoice V2：MIT；ONNX 导出（fp16，`converter.onnx` + `ref_encoder.onnx`）来自 `moonbox-dev/OpenVoiceV2-ONNX`
-- 使用系统自带语音（macOS `say` / Windows SAPI）作为基础发音，无需额外大型 TTS/克隆模型；Piper ONNX 为可选模型
+- ZipVoice：Apache-2.0；ONNX 导出（int8，`encoder.int8.onnx` + `decoder.int8.onnx`）来自 `k2-fsa/sherpa-onnx` 的 `sherpa-onnx-zipvoice-distill-int8-zh-en-emilia` 发布包
+- Vocos 声码器 `vocos_24khz.onnx`（MIT）与英文词典 `lexicon-en-us.txt` 来自 `k2-fsa/sherpa-onnx`
+- 默认语音仍可使用系统自带语音（macOS `say` / Windows SAPI），Piper ONNX 为可选模型
 - 系统输出收录在 macOS 14.2+ 使用 CoreAudio Process Tap（需要用户授权「录制系统音频」），在 Windows 使用 WASAPI loopback（无需额外授权）；其他系统暂不支持直接收录输出设备

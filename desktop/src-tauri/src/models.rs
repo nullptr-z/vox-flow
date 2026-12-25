@@ -23,19 +23,37 @@ const WHISPER_URLS: &[&str] = &[
     "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin",
 ];
 
-const OPENVOICE_CONVERTER: &str = "converter.onnx";
-const OPENVOICE_ENCODER: &str = "ref_encoder.onnx";
-const OPENVOICE_CONVERTER_SIZE: u64 = 64_313_099;
-const OPENVOICE_ENCODER_SIZE: u64 = 1_635_922;
-const OPENVOICE_TOTAL_SIZE: u64 = OPENVOICE_CONVERTER_SIZE + OPENVOICE_ENCODER_SIZE;
-const OPENVOICE_CONVERTER_SHA256: &str =
-    "22a79ab872d1fd3b9da5853f7725b97fddac1a6eee18f8478ea5d010973fa4c3";
-const OPENVOICE_ENCODER_SHA256: &str =
-    "50742432520f98aabe70148674109fbe66a33f3a73fa5cd014edd600830b6321";
-const OPENVOICE_BASES: &[&str] = &[
-    "https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX/resolve/main/fp16/",
-    "https://hf-mirror.com/moonbox-dev/OpenVoiceV2-ONNX/resolve/main/fp16/",
-];
+const ZIPVOICE_ARCHIVE_TOP: &str = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
+const ZIPVOICE_ARCHIVE_SIZE: u64 = 109_162_785;
+const ZIPVOICE_ARCHIVE_SHA256: &str =
+    "77219c8b40f4ee8d73a7f902305ff6c1128ef9b54461c41b4ca6ed890b6c2803";
+const ZIPVOICE_ARCHIVE_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-zipvoice-distill-int8-zh-en-emilia.tar.bz2";
+const ZIPVOICE_ENCODER_SIZE: u64 = 5_570_211;
+const ZIPVOICE_ENCODER_SHA256: &str =
+    "f2de9a761a85e5ddd125dee6e05bad1c7ee92c11b83b4d775dab216a6aa41379";
+const ZIPVOICE_DECODER_SIZE: u64 = 124_657_100;
+const ZIPVOICE_DECODER_SHA256: &str =
+    "3cc2e08a96610d7ea1b227398e97cdbbe0414499741d3aec0b8113db2a2ab251";
+const ZIPVOICE_TOKENS_SIZE: u64 = 2_570;
+const ZIPVOICE_TOKENS_SHA256: &str =
+    "ce98c1afc5f7a20c2484dffdd68a1fff0a4a2cc707328833750c4476c37cdbda";
+const ZIPVOICE_LEXICON_SIZE: u64 = 1_727_147;
+const ZIPVOICE_LEXICON_SHA256: &str =
+    "c94b049d970e971acdc2a7e5e7b23ca594222a9d640e417c711f2ad1e7bb7d46";
+const ZIPVOICE_VOCODER_SIZE: u64 = 54_157_409;
+const ZIPVOICE_VOCODER_SHA256: &str =
+    "bcb3b970e384161c4d634f0bb9e999ff1c471b34c9bc0b1049a5014065ed3cc0";
+const ZIPVOICE_VOCODER_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos_24khz.onnx";
+const ZIPVOICE_LEXICON_EN_SIZE: u64 = 6_305_773;
+const ZIPVOICE_LEXICON_EN_SHA256: &str =
+    "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a";
+const ZIPVOICE_LEXICON_EN_URL: &str =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt";
+const ZIPVOICE_TOTAL_DOWNLOAD: u64 = ZIPVOICE_ARCHIVE_SIZE
+    + ZIPVOICE_VOCODER_SIZE
+    + ZIPVOICE_LEXICON_EN_SIZE;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelFileInfo {
@@ -123,31 +141,33 @@ pub fn find_whisper(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn openvoice_dir_valid(dir: &Path) -> bool {
-    dir.join(OPENVOICE_CONVERTER).is_file() && dir.join(OPENVOICE_ENCODER).is_file()
+fn zipvoice_dir_valid(dir: &Path) -> bool {
+    crate::zipvoice::MODEL_FILES
+        .iter()
+        .all(|f| dir.join(f).is_file())
 }
 
-pub fn find_openvoice(app: &AppHandle) -> Option<PathBuf> {
-    if let Ok(dir) = std::env::var("VOX_FLOW_OPENVOICE_DIR") {
+pub fn find_zipvoice(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("VOX_FLOW_ZIPVOICE_DIR") {
         let dir = PathBuf::from(dir);
-        if openvoice_dir_valid(&dir) {
+        if zipvoice_dir_valid(&dir) {
             return Some(dir);
         }
     }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = app_models_dir(app) {
-        candidates.push(dir.join("openvoice-v2"));
+        candidates.push(dir.join("zipvoice"));
     }
     if let Ok(dir) = app.path().resource_dir() {
-        candidates.push(dir.join("models").join("openvoice-v2"));
+        candidates.push(dir.join("models").join("zipvoice"));
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("models").join("openvoice-v2"));
+            candidates.push(dir.join("models").join("zipvoice"));
         }
     }
-    candidates.push(crate::state::repo_root().join("models").join("openvoice-v2"));
-    candidates.into_iter().find(|d| openvoice_dir_valid(d))
+    candidates.push(crate::state::repo_root().join("models").join("zipvoice"));
+    candidates.into_iter().find(|d| zipvoice_dir_valid(d))
 }
 
 pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
@@ -161,12 +181,13 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             installed: find_whisper(app).is_some(),
         },
         ModelFileInfo {
-            id: "openvoice".to_string(),
-            label: "OpenVoice 音色克隆模型".to_string(),
-            note: "converter + ref_encoder · 约 66MB · 音色克隆必需".to_string(),
+            id: "zipvoice".to_string(),
+            label: "ZipVoice 零样本克隆模型".to_string(),
+            note: "encoder + decoder + vocos + 词典 · 下载约 170MB · 音色克隆必需"
+                .to_string(),
             group: "音色克隆".to_string(),
             required: true,
-            installed: find_openvoice(app).is_some(),
+            installed: find_zipvoice(app).is_some(),
         },
     ];
     for p in crate::piper::list_presets(app) {
@@ -402,48 +423,195 @@ fn download_whisper(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-fn download_openvoice(app: &AppHandle) -> Result<(), String> {
-    let dir = models_dir(app)?.join("openvoice-v2");
+fn tar_command() -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("tar.exe");
+        cmd.creation_flags(0x08000000);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("tar")
+    }
+}
+
+fn download_zipvoice(app: &AppHandle) -> Result<(), String> {
+    let dir = models_dir(app)?.join("zipvoice");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
-    emit_progress(app, "openvoice", "start", 0, "正在下载 OpenVoice 音色克隆模型（约 66MB）…");
-    let files: [(&str, u64, &str, u64); 2] = [
+    let id = "zipvoice";
+    emit_progress(
+        app,
+        id,
+        "start",
+        0,
+        "正在下载 ZipVoice 克隆模型（约 170MB）…",
+    );
+
+    // 1) Download the model archive and extract the ONNX graphs + Chinese lexicons.
+    let archive = dir.join("zipvoice.tar.bz2.part");
+    let urls = vec![ZIPVOICE_ARCHIVE_URL.to_string()];
+    download_from_mirrors(
+        app,
+        id,
+        &urls,
+        &archive,
+        0,
+        ZIPVOICE_TOTAL_DOWNLOAD,
+        "ZipVoice 模型包",
+    )?;
+    emit_progress(app, id, "progress", 64, "正在校验模型包…");
+    if let Err(e) = verify_file(
+        &archive,
+        ZIPVOICE_ARCHIVE_SIZE,
+        ZIPVOICE_ARCHIVE_SHA256,
+        "ZipVoice 模型包",
+    ) {
+        let _ = std::fs::remove_file(&archive);
+        return Err(e);
+    }
+
+    let extract_dir = dir.join("extract.tmp");
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    std::fs::create_dir_all(&extract_dir).map_err(|e| format!("创建解压目录失败: {e}"))?;
+    emit_progress(app, id, "progress", 64, "正在解压模型…");
+    let members: Vec<String> = [
+        crate::zipvoice::ENCODER_FILE,
+        crate::zipvoice::DECODER_FILE,
+        crate::zipvoice::TOKENS_FILE,
+        crate::zipvoice::LEXICON_FILE,
+    ]
+    .iter()
+    .map(|name| format!("{ZIPVOICE_ARCHIVE_TOP}/{name}"))
+    .collect();
+    let output = tar_command()
+        .arg("-x")
+        .arg("-j")
+        .arg("-f")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&extract_dir)
+        .args(&members)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output();
+    let cleanup = || {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        let _ = std::fs::remove_file(&archive);
+    };
+    let output = match output {
+        Ok(o) => o,
+        Err(e) => {
+            cleanup();
+            return Err(format!("启动 tar 解压模型包失败: {e}"));
+        }
+    };
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        cleanup();
+        return Err(if err.is_empty() {
+            "解压 ZipVoice 模型包失败".to_string()
+        } else {
+            format!("解压 ZipVoice 模型包失败: {err}")
+        });
+    }
+    let src_dir = extract_dir.join(ZIPVOICE_ARCHIVE_TOP);
+    let extracted: [(&str, u64, &str); 4] = [
         (
-            OPENVOICE_CONVERTER,
-            OPENVOICE_CONVERTER_SIZE,
-            OPENVOICE_CONVERTER_SHA256,
-            0,
+            crate::zipvoice::ENCODER_FILE,
+            ZIPVOICE_ENCODER_SIZE,
+            ZIPVOICE_ENCODER_SHA256,
         ),
         (
-            OPENVOICE_ENCODER,
-            OPENVOICE_ENCODER_SIZE,
-            OPENVOICE_ENCODER_SHA256,
-            OPENVOICE_CONVERTER_SIZE,
+            crate::zipvoice::DECODER_FILE,
+            ZIPVOICE_DECODER_SIZE,
+            ZIPVOICE_DECODER_SHA256,
+        ),
+        (
+            crate::zipvoice::TOKENS_FILE,
+            ZIPVOICE_TOKENS_SIZE,
+            ZIPVOICE_TOKENS_SHA256,
+        ),
+        (
+            crate::zipvoice::LEXICON_FILE,
+            ZIPVOICE_LEXICON_SIZE,
+            ZIPVOICE_LEXICON_SHA256,
         ),
     ];
-    for (name, size, sha, done_before) in files {
-        let tmp = dir.join(format!("{name}.part"));
-        let urls: Vec<String> = OPENVOICE_BASES
-            .iter()
-            .map(|base| format!("{base}{name}"))
-            .collect();
-        download_from_mirrors(
-            app,
-            "openvoice",
-            &urls,
-            &tmp,
-            done_before,
-            OPENVOICE_TOTAL_SIZE,
-            name,
-        )?;
-        emit_progress(app, "openvoice", "progress", 99, &format!("正在校验 {name}…"));
-        verify_file(&tmp, size, sha, name)?;
+    for (name, size, sha) in extracted {
+        let src = src_dir.join(name);
+        if let Err(e) = verify_file(&src, size, sha, name) {
+            cleanup();
+            return Err(e);
+        }
         let dest = dir.join(name);
         if dest.exists() {
             let _ = std::fs::remove_file(&dest);
         }
-        std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
+        if let Err(e) = std::fs::rename(&src, &dest) {
+            cleanup();
+            return Err(format!("保存模型文件失败: {e}"));
+        }
     }
-    emit_progress(app, "openvoice", "done", 100, "OpenVoice 模型已安装");
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    let _ = std::fs::remove_file(&archive);
+
+    // 2) Vocos vocoder (separate release asset).
+    let vocoder_part = dir.join("vocos_24khz.onnx.part");
+    download_from_mirrors(
+        app,
+        id,
+        &[ZIPVOICE_VOCODER_URL.to_string()],
+        &vocoder_part,
+        ZIPVOICE_ARCHIVE_SIZE,
+        ZIPVOICE_TOTAL_DOWNLOAD,
+        crate::zipvoice::VOCODER_FILE,
+    )?;
+    emit_progress(app, id, "progress", 96, "正在校验 vocos_24khz.onnx…");
+    if let Err(e) = verify_file(
+        &vocoder_part,
+        ZIPVOICE_VOCODER_SIZE,
+        ZIPVOICE_VOCODER_SHA256,
+        crate::zipvoice::VOCODER_FILE,
+    ) {
+        let _ = std::fs::remove_file(&vocoder_part);
+        return Err(e);
+    }
+    let vocoder_dest = dir.join(crate::zipvoice::VOCODER_FILE);
+    if vocoder_dest.exists() {
+        let _ = std::fs::remove_file(&vocoder_dest);
+    }
+    std::fs::rename(&vocoder_part, &vocoder_dest).map_err(|e| format!("保存模型失败: {e}"))?;
+
+    // 3) English lexicon.
+    let lex_part = dir.join("lexicon-en-us.txt.part");
+    download_from_mirrors(
+        app,
+        id,
+        &[ZIPVOICE_LEXICON_EN_URL.to_string()],
+        &lex_part,
+        ZIPVOICE_ARCHIVE_SIZE + ZIPVOICE_VOCODER_SIZE,
+        ZIPVOICE_TOTAL_DOWNLOAD,
+        crate::zipvoice::LEXICON_EN_FILE,
+    )?;
+    emit_progress(app, id, "progress", 99, "正在校验 lexicon-en-us.txt…");
+    if let Err(e) = verify_file(
+        &lex_part,
+        ZIPVOICE_LEXICON_EN_SIZE,
+        ZIPVOICE_LEXICON_EN_SHA256,
+        crate::zipvoice::LEXICON_EN_FILE,
+    ) {
+        let _ = std::fs::remove_file(&lex_part);
+        return Err(e);
+    }
+    let lex_dest = dir.join(crate::zipvoice::LEXICON_EN_FILE);
+    if lex_dest.exists() {
+        let _ = std::fs::remove_file(&lex_dest);
+    }
+    std::fs::rename(&lex_part, &lex_dest).map_err(|e| format!("保存模型失败: {e}"))?;
+
+    emit_progress(app, id, "done", 100, "ZipVoice 模型已安装");
     Ok(())
 }
 
@@ -457,8 +625,8 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     if id == "whisper" {
         return download_whisper(app);
     }
-    if id == "openvoice" {
-        return download_openvoice(app);
+    if id == "zipvoice" {
+        return download_zipvoice(app);
     }
     if let Some(preset_id) = id.strip_prefix("piper:") {
         return download_piper(app, id, preset_id);
@@ -466,10 +634,4 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     Err(format!("未知模型: {id}"))
 }
 
-/// Unused but kept for API symmetry when we later add deletion.
-#[allow(dead_code)]
-pub fn openvoice_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = models_dir(app)?.join("openvoice-v2");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
-    Ok(dir)
-}
+

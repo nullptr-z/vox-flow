@@ -9,7 +9,7 @@ use tauri::{
 
 use crate::audio_cmds::register_shortcuts;
 use crate::settings::Settings;
-use crate::state::{with_clone_engine, AppState};
+use crate::state::AppState;
 use crate::tts::Voice;
 
 #[tauri::command]
@@ -186,17 +186,19 @@ pub fn list_voices() -> Vec<Voice> {
     crate::tts::list_voices()
 }
 
-/// Enroll a voice once: extract and persist its 256-dim tone-colour embedding.
+/// Enroll a voice once: persist the reference audio + transcript for zero-shot cloning.
 #[tauri::command(async)]
 pub fn enroll_voice(
     app: AppHandle,
     state: State<'_, AppState>,
     audio_path: String,
     name: Option<String>,
+    language: Option<String>,
 ) -> Result<crate::clone::VoiceProfileSummary, String> {
-    with_clone_engine(&app, &state, |engine| {
-        crate::clone::enroll(&app, engine, Path::new(&audio_path), name)
-    })
+    let language = language
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "zh".to_string());
+    crate::clone::enroll(&app, &state, Path::new(&audio_path), name, &language)
 }
 
 #[tauri::command(async)]

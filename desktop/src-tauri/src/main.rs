@@ -20,6 +20,7 @@ mod state;
 mod stt;
 mod tts;
 mod ui_cmds;
+mod zipvoice;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

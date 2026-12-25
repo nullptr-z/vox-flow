@@ -23,7 +23,7 @@
             <option value="en">EN</option>
           </select>
           <select id="voice" class="mini-select voice-select" title="输出声音"></select>
-          <button id="enrollBtn" class="icon-btn" title="录入我的声音（选择 3–30 秒清晰的参考音频，只提取一次音色特征）">
+          <button id="enrollBtn" class="icon-btn" title="录入我的声音（选择 3–15 秒清晰的参考音频，自动识别参考文本并保存音色）">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />
               <path d="M19 8v6" /><path d="M22 11h-6" />
@@ -232,7 +232,7 @@
                 <div class="modal-section-head">
                   <div class="modal-section-title">模型文件</div>
                   <p class="modal-desc">
-                    首次使用需下载模型。默认勾选转写与音色克隆必需的模型；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。eSpeak 音素数据已随应用内置，无需下载。
+                    首次使用需下载模型。默认勾选转写与音色克隆必需的模型（Whisper + ZipVoice 零样本克隆）；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
                   </p>
                 </div>
                 <div id="modelFileList" class="model-list model-file-list"></div>
@@ -263,7 +263,7 @@
                 <div class="modal-section-head">
                   <div class="modal-section-title">克隆音源收录</div>
                   <p id="corpusNote" class="modal-desc">
-                    从当前输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。macOS 14.2+ 首次使用请允许「录制系统音频」权限。
+                    从当前输出设备（包括耳机）收录系统正在播放的声音；适合把微信语音等无法导出的语音保存为音色克隆语料。勾选多段后会合并为一支参考音频（总长建议 3–10 秒，最长 15 秒），参考文本会自动识别。首次使用请允许「录制系统音频」权限（macOS 14.2+）。
                   </p>
                 </div>
                 <div class="corpus-controls">

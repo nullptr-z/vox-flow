@@ -452,8 +452,13 @@ async function loadVoices() {
     for (const p of profiles) {
       const opt = document.createElement("option");
       opt.value = `clone:${p.id}`;
-      opt.textContent = p.name;
-      opt.title = `我的音色：${p.name}（已保存特征，可直接合成）`;
+      opt.textContent = p.legacy ? `${p.name}（旧版·需重新录入）` : p.name;
+      const refText = (p.reference_text || "").replace(/\s+/g, " ").trim();
+      opt.title = p.legacy
+        ? `旧版音色档案：${p.name}（请重新录入以使用 ZipVoice 零样本克隆）`
+        : `我的音色：${p.name}（ZipVoice 零样本克隆）${
+            refText ? `\n参考文本：${refText.slice(0, 80)}` : ""
+          }`;
       opt.dataset.kind = "clone";
       group.appendChild(opt);
     }
@@ -483,14 +488,15 @@ async function enrollVoice() {
     const path = await invoke("pick_audio");
     if (!path) return;
     const fileName = (path.split(/[\\/]/).pop() || "我的音色").replace(/\.[^.]+$/, "");
-    setStatus("正在提取音色特征（只做一次）…", "busy");
+    setStatus("正在识别参考文本并录入音色…", "busy");
     const profile = await invoke("enroll_voice", {
       audioPath: path,
       name: fileName,
+      language: $("language").value,
     });
     await loadVoices();
     $("voice").value = `clone:${profile.id}`;
-    setStatus(`已录好音色「${profile.name}」：之后直接合成，无需再次克隆`, "ok");
+    setStatus(`已录好音色「${profile.name}」：参考文本已自动识别，之后直接合成即可`, "ok");
   } catch (e) {
     setStatus(String(e), "error");
   }

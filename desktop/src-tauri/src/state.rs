@@ -36,7 +36,7 @@ pub struct AppState {
     pub(crate) continuous: Mutex<Option<ContinuousSession>>,
     pub(crate) corpus_capture: Mutex<Option<ActiveCorpusCapture>>,
     pub(crate) model: Mutex<Option<CachedModel>>,
-    pub(crate) clone_engine: Mutex<Option<(PathBuf, crate::clone::Engine)>>,
+    pub(crate) zipvoice_engine: Mutex<Option<(PathBuf, crate::zipvoice::Engine)>>,
     pub(crate) piper_engine: Mutex<Option<(PathBuf, crate::piper::Engine)>>,
     pub(crate) settings: Mutex<Settings>,
     pub(crate) status: Mutex<String>,
@@ -56,7 +56,7 @@ impl Default for AppState {
             continuous: Mutex::new(None),
             corpus_capture: Mutex::new(None),
             model: Mutex::new(None),
-            clone_engine: Mutex::new(None),
+            zipvoice_engine: Mutex::new(None),
             piper_engine: Mutex::new(None),
             settings: Mutex::new(Settings::default()),
             status: Mutex::new("idle".to_string()),
@@ -181,15 +181,15 @@ pub(crate) fn transcribe_cached(
     crate::stt::transcribe_with_ctx(&ctx, mono, sample_rate, language, duration)
 }
 
-/// Run `f` with the cached OpenVoice ONNX engine (loaded on first use).
-pub(crate) fn with_clone_engine<T>(
+/// Run `f` with the cached ZipVoice ONNX engine (loaded on first use).
+pub(crate) fn with_zipvoice_engine<T>(
     app: &AppHandle,
     state: &AppState,
-    f: impl FnOnce(&mut crate::clone::Engine) -> Result<T, String>,
+    f: impl FnOnce(&mut crate::zipvoice::Engine) -> Result<T, String>,
 ) -> Result<T, String> {
     let dir = crate::clone::find_model_dir(app)?;
     let mut guard = state
-        .clone_engine
+        .zipvoice_engine
         .lock()
         .map_err(|_| "克隆引擎状态异常".to_string())?;
     let need_load = match guard.as_ref() {
@@ -197,7 +197,7 @@ pub(crate) fn with_clone_engine<T>(
         None => true,
     };
     if need_load {
-        *guard = Some((dir.clone(), crate::clone::Engine::load(&dir)?));
+        *guard = Some((dir.clone(), crate::zipvoice::Engine::load(&dir)?));
     }
     let (_, engine) = guard
         .as_mut()

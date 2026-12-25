@@ -12,8 +12,8 @@ use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::settings::Settings;
 use crate::state::{
-    emit_status, find_model, output_dir, settle_status, transcribe_cached, with_clone_engine,
-    with_piper_engine, AppState, ContinuousSession, Synthesis,
+    emit_status, find_model, output_dir, settle_status, transcribe_cached,
+    with_piper_engine, with_zipvoice_engine, AppState, ContinuousSession, Synthesis,
 };
 use crate::stt::Transcription;
 
@@ -266,25 +266,25 @@ pub fn synthesize(
             with_piper_engine(&app, &state, id, |engine| engine.synthesize(&text))?;
         crate::clone::write_wav(&out_path, &samples, rate)?;
     } else if let Some(id) = voice.as_deref().and_then(|v| v.strip_prefix("clone:")) {
-        // One-time enrolled voice profile: synthesize a neutral base with the
-        // system voice, then apply the saved tone-colour embedding locally.
+        // Zero-shot cloning: synthesize directly from the saved reference
+        // audio + transcript with ZipVoice.
         let profile = crate::clone::load_profile(&app, id)?;
-        let base_path = out_dir.join(format!("base_{stamp}.wav"));
-        crate::tts::synthesize(&text, None, &language, &base_path)?;
-        let result = (|| -> Result<(), String> {
-            let (mono, rate) = crate::stt::decode_mono(&base_path)?;
-            let pcm = if rate == crate::clone::SR {
-                mono
-            } else {
-                crate::clone::resample_sinc(&mono, rate, crate::clone::SR)
-            };
-            let wav = with_clone_engine(&app, &state, |engine| {
-                engine.convert(&pcm, &profile.embedding, Some(&profile.spectrum))
-            })?;
-            crate::clone::write_wav(&out_path, &wav, crate::clone::SR)
-        })();
-        let _ = std::fs::remove_file(&base_path);
-        result?;
+        let voices_dir = app
+            .path()
+            .app_config_dir()
+            .map_err(|e| format!("无法获取配置目录: {e}"))?
+            .join("voices");
+        let ref_path = voices_dir.join(&profile.reference_audio);
+        let (mono, rate) = crate::stt::decode_mono(&ref_path)?;
+        let pcm = if rate == crate::zipvoice::SR {
+            mono
+        } else {
+            crate::resample::resample_sinc(&mono, rate, crate::zipvoice::SR)
+        };
+        let wav = with_zipvoice_engine(&app, &state, |engine| {
+            engine.synthesize(&text, &profile.reference_text, &pcm, &language)
+        })?;
+        crate::clone::write_wav(&out_path, &wav, crate::zipvoice::SR)?;
     } else {
         crate::tts::synthesize(&text, voice.as_deref(), &language, &out_path)?;
     }

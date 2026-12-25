@@ -1,7 +1,7 @@
 //! High-quality resampling helpers used by voice cloning and playback.
 
 /// Blackman-windowed sinc resampler (128-lobe) for mono f32 audio.
-/// Keeps the reference encoder's speaker embedding consistent across source rates
+/// Keeps the reference clip and speaker features consistent across source rates
 /// (16 kHz / 44.1 kHz / 48 kHz) — close to soxr's HQ output used to train/export.
 pub fn resample_sinc(input: &[f32], from: u32, to: u32) -> Vec<f32> {
     if input.is_empty() || from == to {

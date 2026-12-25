@@ -6,8 +6,8 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::state::{
-    invalidate_piper_model_caches, with_clone_engine, ActiveCorpusCapture, AppState,
-    CorpusStateEvent, CorpusStatusPayload,
+    invalidate_piper_model_caches, ActiveCorpusCapture, AppState, CorpusStateEvent,
+    CorpusStatusPayload,
 };
 
 #[tauri::command]
@@ -212,14 +212,16 @@ pub fn enroll_voice_from_corpus(
     state: State<'_, AppState>,
     paths: Vec<String>,
     name: Option<String>,
+    language: Option<String>,
 ) -> Result<crate::clone::VoiceProfileSummary, String> {
     let mut resolved = Vec::new();
     for p in &paths {
         resolved.push(crate::corpus::resolve_in_dir(&app, p)?);
     }
-    with_clone_engine(&app, &state, |engine| {
-        crate::clone::enroll_paths(&app, engine, &resolved, name)
-    })
+    let language = language
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "zh".to_string());
+    crate::clone::enroll_paths(&app, &state, &resolved, name, &language)
 }
 
 #[tauri::command(async)]

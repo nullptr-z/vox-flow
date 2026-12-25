@@ -475,12 +475,13 @@ async function removeCorpusFile(path) {
 async function enrollFromCorpus() {
   if (!state.corpusSelected.size) return;
   $("corpusEnrollBtn").disabled = true;
-  setCorpusStatus("正在提取音色特征…", "busy");
+  setCorpusStatus("正在识别参考文本并录入音色…", "busy");
   try {
     const name = $("corpusVoiceName").value.trim() || null;
     const profile = await invoke("enroll_voice_from_corpus", {
       paths: [...state.corpusSelected],
       name,
+      language: $("language").value,
     });
     await loadVoices();
     $("voice").value = `clone:${profile.id}`;
@@ -498,7 +499,7 @@ async function enrollFromCorpus() {
 const SETTINGS_TABS = {
   general: { title: "通用", subtitle: "快捷键、悬浮窗与音频输出" },
   models: { title: "模型与语音", subtitle: "转写、音色克隆与可选合成语音模型" },
-  clone: { title: "克隆音源", subtitle: "收录系统正在播放的声音，用于提录音色" },
+  clone: { title: "克隆音源", subtitle: "收录系统正在播放的声音，用于提取音色" },
 };
 
 function switchSettingsTab(tab) {
