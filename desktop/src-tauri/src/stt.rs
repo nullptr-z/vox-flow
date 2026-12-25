@@ -313,9 +313,10 @@ pub fn transcribe_with_ctx(
         let prompt = crate::hotwords::build_initial_prompt(ZH_INITIAL_PROMPT, &hotwords.prompt_terms);
         params.set_initial_prompt(&prompt);
         if !hotwords.prompt_terms.is_empty() {
-            // Long audio spans multiple 30s decode windows; keep the terms in
-            // every window instead of only the first one.
-            params.set_carry_initial_prompt(true);
+            // Do not carry the prompt into every 30s decode window: long audio
+            // relies on whisper.cpp's previous-text conditioning for coherent
+            // punctuation and sentence boundaries, which carry_initial_prompt
+            // would displace.
             crate::diag::log(&format!("initial prompt: {prompt}"));
         }
     }

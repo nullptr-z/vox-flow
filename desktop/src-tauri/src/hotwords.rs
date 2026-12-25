@@ -7,15 +7,18 @@
 //! MIT-licensed [WoW-MS-Lexicon](https://github.com/pipabo001/WoW-MS-Lexicon)
 //! TSV (`pinyin<TAB>position<TAB>word`, ~50k terms).
 //!
-//! Each pack feeds two layers:
+//! Pack terms feed only **post-decode** correction: the full downloaded term
+//! list becomes an indexed [`Glossary`] for pinyin-constrained fuzzy matching
+//! (same pinyin, at most two characters differ), e.g. `双之哀伤` → `霜之哀伤`.
+//! They are deliberately **not** injected into Whisper's `initial_prompt`: the
+//! prompt is a style/continuation hint, not a hotword list, and feeding it a
+//! long run of unrelated lexicon head terms (expansion names, etc.) makes the
+//! decoder mimic list style and collapse punctuation/segmentation.
 //!
-//! 1. Before decoding — the first terms of the downloaded lexicon are appended
-//!    to Whisper's `initial_prompt` (with `carry_initial_prompt` on, so long
-//!    audio keeps them), nudging the decoder toward the right spelling.
-//!    Probabilistic.
-//! 2. After decoding — the full downloaded term list becomes an indexed
-//!    [`Glossary`] for pinyin-constrained fuzzy matching (same pinyin, exactly
-//!    one character differs), e.g. `双之哀伤` → `霜之哀伤`.
+//! User-defined custom words are short and specifically relevant, so they do
+//! additionally go into the prompt as a single natural sentence. Long audio
+//! keeps whisper.cpp's normal previous-text conditioning instead of carrying
+//! the prompt into every window, which would degrade sentence boundaries.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -25,11 +28,11 @@ use tauri::AppHandle;
 
 use crate::correct::Glossary;
 
-/// Maximum total characters of terms appended to the initial prompt. Whisper's
-/// prompt budget is ~224 tokens; Chinese terms run roughly 1–2 tokens per
-/// character, so keep the term list well inside it to avoid truncation and
-/// hallucination.
-pub const PROMPT_TERM_CHAR_BUDGET: usize = 60;
+/// Maximum total characters of custom terms appended to the initial prompt.
+/// Kept short on purpose: a prompt with many listed terms biases the decoder
+/// toward enumeration and hurts punctuation, so only a handful of custom words
+/// should be hinted.
+pub const PROMPT_TERM_CHAR_BUDGET: usize = 32;
 
 /// Longest term considered for the initial prompt.
 const MAX_PROMPT_TERM_CHARS: usize = 8;
@@ -57,7 +60,7 @@ const WOW_URLS: &[&str] = &[
 pub const PACKS: &[HotwordPack] = &[HotwordPack {
     id: "wow",
     label: "魔兽世界热词包",
-    note: "WoW-MS-Lexicon（MIT）· 转写前引导 + 转写后纠错 · 约 1.6MB",
+    note: "WoW-MS-Lexicon（MIT）· 转写后拼音纠错 · 约 1.6MB",
     file_name: "wow.txt",
     urls: WOW_URLS,
     size_hint: 1_673_574,
@@ -128,32 +131,34 @@ fn push_prompt_term(out: &mut Vec<String>, used: &mut usize, term: &str) -> bool
     true
 }
 
-/// Build Whisper's initial prompt: the base sentence followed by the terms as
-/// plain text (no instructions), capped at `PROMPT_TERM_CHAR_BUDGET` characters.
+/// Build Whisper's initial prompt: the base sentence extended with a natural
+/// clause mentioning the custom terms (no instructions), capped at
+/// `PROMPT_TERM_CHAR_BUDGET` characters.
 pub fn build_initial_prompt(base: &str, terms: &[String]) -> String {
-    let mut out = String::from(base.trim());
-    if terms.is_empty() {
-        return out;
-    }
-    if !out.is_empty() && !out.ends_with(['。', '.', '，', ',', ' ']) {
-        out.push('。');
-    }
+    let base = base.trim();
+    let mut listed = String::new();
     let mut used = 0usize;
-    let mut added = false;
     for term in terms {
         let len = term.chars().count();
-        let sep = usize::from(added);
+        let sep = usize::from(!listed.is_empty());
         if used + sep + len > PROMPT_TERM_CHAR_BUDGET {
             continue;
         }
-        if added {
-            out.push('、');
+        if sep == 1 {
+            listed.push('、');
         }
-        out.push_str(term);
+        listed.push_str(term);
         used += sep + len;
-        added = true;
     }
-    out
+    if listed.is_empty() {
+        return base.to_string();
+    }
+    let base = base.trim_end_matches(['。', '.', '，', ',', ' ']);
+    if base.is_empty() {
+        format!("可能会提到{listed}等词语。")
+    } else {
+        format!("{base}，可能会提到{listed}等词语。")
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -218,35 +223,34 @@ pub fn resolve(app: &AppHandle, ids: &[String], custom: &[String]) -> Arc<Hotwor
         return set;
     }
 
-    let mut prompt_terms: Vec<String> = Vec::new();
-    let mut prompt_used = 0usize;
-    let mut all_terms: Vec<String> = Vec::new();
-    // Custom words take precedence over pack terms in the prompt budget.
-    for term in custom {
-        push_prompt_term(&mut prompt_terms, &mut prompt_used, term);
-    }
-    for path in &active {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        let terms = parse_lexicon(&text);
-        for term in &terms {
-            if prompt_used >= PROMPT_TERM_CHAR_BUDGET {
-                break;
-            }
-            push_prompt_term(&mut prompt_terms, &mut prompt_used, term);
-        }
-        all_terms.extend(terms);
-    }
-    all_terms.extend(custom.iter().cloned());
-    let set = Arc::new(HotwordSet {
-        prompt_terms,
-        glossary: Glossary::new(all_terms),
-    });
+    let lexicons: Vec<String> = active
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .collect();
+    let set = Arc::new(build_set(custom, &lexicons));
     if let Ok(mut guard) = CACHE.lock() {
         *guard = Some((key, set.clone()));
     }
     set
+}
+
+/// Assemble prompt terms (custom words only) and the post-decode glossary
+/// (full pack lexicons plus custom words).
+fn build_set(custom: &[String], lexicons: &[String]) -> HotwordSet {
+    let mut prompt_terms = Vec::new();
+    let mut prompt_used = 0usize;
+    for term in custom {
+        push_prompt_term(&mut prompt_terms, &mut prompt_used, term);
+    }
+    let mut all_terms: Vec<String> = Vec::new();
+    for text in lexicons {
+        all_terms.extend(parse_lexicon(text));
+    }
+    all_terms.extend(custom.iter().cloned());
+    HotwordSet {
+        prompt_terms,
+        glossary: Glossary::new(all_terms),
+    }
 }
 
 #[cfg(test)]
@@ -260,10 +264,29 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let prompt = build_initial_prompt("以下是一段中文普通话语音。", &terms);
-        assert!(prompt.starts_with("以下是一段中文普通话语音。霜之哀伤、灰烬使者"));
+        assert_eq!(
+            prompt,
+            "以下是一段中文普通话语音，可能会提到霜之哀伤、灰烬使者、埃辛诺斯战刃、纳斯利亚堡等词语。"
+        );
         assert!(!prompt.contains("请") && !prompt.contains("正确"));
-        let listed = &prompt["以下是一段中文普通话语音。".len()..];
+        let listed: String = ["霜之哀伤", "灰烬使者", "埃辛诺斯战刃", "纳斯利亚堡"]
+            .join("、");
         assert!(listed.chars().count() <= PROMPT_TERM_CHAR_BUDGET);
+    }
+
+    #[test]
+    fn pack_lexicon_feeds_glossary_but_not_prompt() {
+        let lex = "moshoushijie\t1\t魔兽世界\n\
+                   shuangzhiaishang\t1\t霜之哀伤\n";
+        let custom = vec!["纳斯利亚堡".to_string()];
+        let set = build_set(&custom, &[lex.to_string()]);
+        // Pack terms must never enter Whisper's prompt.
+        assert_eq!(set.prompt_terms, vec!["纳斯利亚堡".to_string()]);
+        // They still participate in post-decode fuzzy correction.
+        assert_eq!(
+            set.glossary.match_window("双之哀伤"),
+            Some("霜之哀伤")
+        );
     }
 
     #[test]

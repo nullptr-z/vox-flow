@@ -27,12 +27,21 @@ pub fn toggle_recording(app: AppHandle) {
     let _ = app.emit("toggle-recording", ());
 }
 
-/// Make the floating window a non-activating panel: clicking it must not
-/// activate the app, otherwise macOS raises the main window (switching to the
-/// display / Space where it lives).
+/// Make the floating window non-activating: clicking it must not activate the
+/// app, otherwise macOS raises the main window (switching to the display /
+/// Space where it lives).
+///
+/// Tauri's window is a plain `NSWindow`, and AppKit ignores
+/// `NSWindowStyleMask::NonactivatingPanel` on non-`NSPanel` windows ("NSWindow
+/// does not support nonactivating panel styleMask"), so the style-mask
+/// approach does nothing. `_setPreventsActivation:` is the flag an
+/// `NSPanel` with that style mask sets internally; setting it directly on the
+/// window keeps clicks from activating the app while still delivering mouse
+/// events to the webview.
 #[cfg(target_os = "macos")]
 pub(crate) fn make_floating_nonactivating(win: &tauri::WebviewWindow) {
-    use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+    use objc2::msg_send;
+    use objc2_app_kit::NSWindow;
     let Ok(ptr) = win.ns_window() else {
         return;
     };
@@ -40,8 +49,7 @@ pub(crate) fn make_floating_nonactivating(win: &tauri::WebviewWindow) {
         return;
     }
     let window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
-    let mask = window.styleMask() | NSWindowStyleMask::NonactivatingPanel;
-    window.setStyleMask(mask);
+    let _: () = unsafe { msg_send![window, _setPreventsActivation: true] };
     let _ = win.set_always_on_top(true);
 }
 

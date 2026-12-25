@@ -23,8 +23,9 @@ pub struct Settings {
     pub zh_correct: bool,
     /// Enabled hotword scenario pack ids (see `hotwords::PACKS`). Empty = off.
     pub hotword_packs: Vec<String>,
-    /// User-defined hotwords: always fed to Whisper's prompt and, for Han
-    /// terms of 4+ characters, to pinyin-constrained post-correction.
+    /// User-defined hotwords: fed (within a small budget) to Whisper's prompt
+    /// and, for Han terms of 4+ characters, to pinyin-constrained
+    /// post-correction.
     pub custom_hotwords: Vec<String>,
     /// Selected output voice: a system voice name, "clone:<id>" or "piper:<id>".
     /// Empty means the default voice for `language`.
