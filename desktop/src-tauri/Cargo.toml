@@ -29,6 +29,8 @@ sha2 = "0.11"
 espeak-rs = "0.2.0"
 unicode-normalization = "0.1"
 libloading = "0.9.1"
+pinyin = "0.11.0"
+jieba-rs = "0.12.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
@@ -47,3 +49,8 @@ libc = "0.2"
 # back to CPU automatically when no Vulkan device is available.
 whisper-rs = { version = "0.16", features = ["openmp", "vulkan"] }
 wasapi = "0.28"
+
+# Local patch: expose whisper_full_params::carry_initial_prompt so the initial
+# prompt (hotwords) is kept for every decode window, not just the first 30s.
+[patch.crates-io]
+whisper-rs = { path = "vendor/whisper-rs" }

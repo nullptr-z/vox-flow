@@ -74,7 +74,7 @@ pub fn stop_recording(
             return Err("录音太短".to_string());
         }
         let model = find_model(&app)?;
-        transcribe_cached(&state, &model, &samples, rate, &language, duration)
+        transcribe_cached(&app, &state, &model, &samples, rate, &language, duration)
     })();
     settle_status(&app, "transcribing");
     result
@@ -123,6 +123,7 @@ pub fn start_continuous(
                 emit_status(&app_worker, &st, "transcribing");
             }
             let res = transcribe_cached(
+                &app_worker,
                 &st,
                 &model_worker,
                 &samples,
@@ -209,11 +210,24 @@ pub fn stop_continuous(app: AppHandle, state: State<'_, AppState>) -> Result<(),
 #[tauri::command(async)]
 pub fn transcribe(
     app: AppHandle,
+    state: State<'_, AppState>,
     audio_path: String,
     language: String,
 ) -> Result<Transcription, String> {
     let model = find_model(&app)?;
-    crate::stt::transcribe_file(&model, Path::new(&audio_path), &language)
+    let (correct_zh, hotword_packs) = state
+        .settings
+        .lock()
+        .map(|s| (s.zh_correct, s.hotword_packs.clone()))
+        .unwrap_or((true, Vec::new()));
+    let hotwords = crate::hotwords::resolve(&app, &hotword_packs);
+    crate::stt::transcribe_file(
+        &model,
+        Path::new(&audio_path),
+        &language,
+        correct_zh,
+        &hotwords,
+    )
 }
 
 /// Synthesize speech with the selected voice, save as wav, then play it.

@@ -19,6 +19,10 @@ pub struct Settings {
     pub send_hotkey: String,
     /// Recognition / TTS language: "zh" (default) or "en".
     pub language: String,
+    /// Conservative Chinese homophone typo correction after Whisper transcription.
+    pub zh_correct: bool,
+    /// Enabled hotword scenario pack ids (see `hotwords::PACKS`). Empty = off.
+    pub hotword_packs: Vec<String>,
     /// Selected output voice: a system voice name, "clone:<id>" or "piper:<id>".
     /// Empty means the default voice for `language`.
     pub voice: String,
@@ -36,7 +40,7 @@ pub struct Settings {
     /// Show the floating status pill.
     pub floating: bool,
     /// Local SOCKS5 proxy port on 127.0.0.1 used for model downloads.
-    /// Empty means no proxy (direct connection). Defaults to 7890.
+    /// Empty (default) means no proxy (direct connection).
     pub proxy_port: String,
     /// ZipVoice zero-shot cloning speaking speed (smaller = slower).
     pub zipvoice_speed: f32,
@@ -61,6 +65,8 @@ impl Default for Settings {
             input_device: String::new(),
             send_hotkey: String::new(),
             language: "zh".to_string(),
+            zh_correct: true,
+            hotword_packs: Vec::new(),
             voice: String::new(),
             mode: "hold".to_string(),
             auto_copy: true,
@@ -69,7 +75,7 @@ impl Default for Settings {
             output_device: String::new(),
             send_device: String::new(),
             floating: true,
-            proxy_port: "7890".to_string(),
+            proxy_port: String::new(),
             zipvoice_speed: crate::zipvoice::DEFAULT_SPEED,
             zipvoice_guidance: crate::zipvoice::DEFAULT_GUIDANCE,
             clone_engine: "qwen3".to_string(),
@@ -99,6 +105,13 @@ impl Settings {
         self.output_device = self.output_device.trim().to_string();
         self.send_device = self.send_device.trim().to_string();
         self.proxy_port = self.proxy_port.trim().to_string();
+        let mut packs: Vec<String> = Vec::new();
+        for id in &self.hotword_packs {
+            if crate::hotwords::pack(id).is_some() && !packs.contains(id) {
+                packs.push(id.clone());
+            }
+        }
+        self.hotword_packs = packs;
         if self.clone_engine != "zipvoice" {
             self.clone_engine = "qwen3".to_string();
         }

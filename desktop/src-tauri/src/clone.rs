@@ -522,7 +522,7 @@ fn transcribe_reference(
     let model = find_model(app)?;
     let duration = pcm.len() as f64 / SR as f64;
     let pcm16 = crate::resample::resample_sinc(pcm, SR, 16000);
-    let tr = transcribe_cached(state, &model, &pcm16, 16000, language, duration)?;
+    let tr = transcribe_cached(app, state, &model, &pcm16, 16000, language, duration)?;
     let text = tr.text.trim().to_string();
     if text.is_empty() {
         return Err("未能识别参考音频中的人声，请换一段更清晰的录音".to_string());

@@ -60,7 +60,7 @@
         crate::clone::write_wav(&out_path, &samples, rate).expect("write wav");
         let whisper = root.join("models/whisper-cpp/ggml-medium-q5_0.bin");
         if whisper.is_file() {
-            let text = crate::stt::transcribe_file(&whisper, &out_path, "zh")
+            let text = crate::stt::transcribe_file(&whisper, &out_path, "zh", true, &crate::hotwords::HotwordSet::empty())
                 .expect("transcribe piper audio");
             println!("roundtrip: {}", text.text);
         }
@@ -89,7 +89,7 @@
         crate::clone::write_wav(&out_path, &samples, rate).expect("write wav");
         let whisper = root.join("models/whisper-cpp/ggml-medium-q5_0.bin");
         if whisper.is_file() {
-            let text = crate::stt::transcribe_file(&whisper, &out_path, "en")
+            let text = crate::stt::transcribe_file(&whisper, &out_path, "en", true, &crate::hotwords::HotwordSet::empty())
                 .expect("transcribe piper audio");
             println!("roundtrip(en): {}", text.text);
         }

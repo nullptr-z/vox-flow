@@ -172,6 +172,8 @@ pub fn transcribe_file(
     model_path: &Path,
     audio_path: &Path,
     language: &str,
+    correct_zh: bool,
+    hotwords: &crate::hotwords::HotwordSet,
 ) -> Result<Transcription, String> {
     if !model_path.is_file() {
         return Err(format!("找不到语音模型: {}", model_path.display()));
@@ -180,7 +182,15 @@ pub fn transcribe_file(
         return Err(format!("找不到音频文件: {}", audio_path.display()));
     }
     let (samples, duration) = decode_audio(audio_path)?;
-    transcribe_samples(model_path, &samples, TARGET_RATE, language, duration)
+    transcribe_samples(
+        model_path,
+        &samples,
+        TARGET_RATE,
+        language,
+        duration,
+        correct_zh,
+        hotwords,
+    )
 }
 
 /// Load a whisper.cpp model into a reusable context.
@@ -215,9 +225,19 @@ pub fn transcribe_samples(
     sample_rate: u32,
     language: &str,
     duration: f64,
+    correct_zh: bool,
+    hotwords: &crate::hotwords::HotwordSet,
 ) -> Result<Transcription, String> {
     let ctx = load_context(model_path)?;
-    transcribe_with_ctx(&ctx, mono, sample_rate, language, duration)
+    transcribe_with_ctx(
+        &ctx,
+        mono,
+        sample_rate,
+        language,
+        duration,
+        correct_zh,
+        hotwords,
+    )
 }
 
 /// Encoder context (in 20ms positions) used for a clip of `duration` seconds.
@@ -240,6 +260,8 @@ pub fn transcribe_with_ctx(
     sample_rate: u32,
     language: &str,
     duration: f64,
+    correct_zh: bool,
+    hotwords: &crate::hotwords::HotwordSet,
 ) -> Result<Transcription, String> {
     silence_whisper_logs();
     let owned;
@@ -273,7 +295,14 @@ pub fn transcribe_with_ctx(
     let audio_ctx = audio_ctx_for(duration);
     params.set_audio_ctx(audio_ctx);
     if is_zh {
-        params.set_initial_prompt(ZH_INITIAL_PROMPT);
+        let prompt = crate::hotwords::build_initial_prompt(ZH_INITIAL_PROMPT, &hotwords.prompt_terms);
+        params.set_initial_prompt(&prompt);
+        if !hotwords.prompt_terms.is_empty() {
+            // Long audio spans multiple 30s decode windows; keep the terms in
+            // every window instead of only the first one.
+            params.set_carry_initial_prompt(true);
+            crate::diag::log(&format!("initial prompt: {prompt}"));
+        }
     }
 
     crate::diag::log(&format!(
@@ -312,7 +341,18 @@ pub fn transcribe_with_ctx(
         });
     }
 
-    let text = join_segments(&segments);
+    let mut text = join_segments(&segments);
+    if is_zh {
+        let fixed = crate::correct::correct_zh(
+            &text,
+            correct_zh,
+            Some(&hotwords.glossary),
+        );
+        if fixed != text {
+            crate::diag::log(&format!("zh correction: {text} -> {fixed}"));
+            text = fixed;
+        }
+    }
     crate::diag::log(&format!(
         "transcribe result: segments={} tokens={} chars={}",
         segments.len(),
@@ -367,7 +407,7 @@ mod tests {
                 continue;
             }
             let t0 = Instant::now();
-            let res = transcribe_file(&model, &path, "zh").expect("transcribe failed");
+            let res = transcribe_file(&model, &path, "zh", true, &crate::hotwords::HotwordSet::empty()).expect("transcribe failed");
             println!(
                 "{}: {:.1}s -> [{}] {:?}",
                 name,
@@ -377,4 +417,7 @@ mod tests {
             );
         }
     }
+
+
+
 }

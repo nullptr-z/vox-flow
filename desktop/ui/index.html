@@ -187,6 +187,30 @@
               </section>
 
               <section class="modal-section">
+                <div class="modal-section-title">转写</div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">中文纠错</span>
+                    <span class="setting-note">只修正个别同音错别字和常见术语（如「因该」→「应该」、「双之哀伤」→「霜之哀伤」），不改写整句；仅中文转写生效</span>
+                  </div>
+                  <label class="switch" title="转写后修正中文同音错别字">
+                    <input type="checkbox" id="zhCorrect" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">热词 · 魔兽世界</span>
+                    <span class="setting-note">首次开启自动下载约 1.6MB 热词包（WoW-MS-Lexicon，MIT）。转写前把魔兽术语传给 Whisper 引导识别，转写后再按拼音约束和替换表兜底；只影响术语，不改日常语句</span>
+                  </div>
+                  <label class="switch" title="开启魔兽世界术语热词">
+                    <input type="checkbox" id="hotwordWow" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+              </section>
+
+              <section class="modal-section">
                 <div class="modal-section-title">界面</div>
                 <div class="setting-row">
                   <div class="setting-info">
@@ -227,20 +251,6 @@
             </div>
 
             <div class="settings-panel" data-panel="models" hidden>
-              <section class="modal-section">
-                <div class="modal-section-title">下载网络</div>
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">代理端口</span>
-                    <span class="setting-note">模型下载通过本地 SOCKS5 代理 127.0.0.1:端口 连接；留空则不走代理，直接连接下载</span>
-                  </div>
-                  <div class="setting-control">
-                    <input id="proxyPort" class="mini-input port-input" inputmode="numeric" maxlength="5" placeholder="留空直连" />
-                  </div>
-                </div>
-                <p id="proxyStatus" class="status"></p>
-              </section>
-
               <section class="modal-section">
                 <div class="setting-row">
                   <div class="setting-info">
@@ -331,6 +341,16 @@
                     首次使用需下载模型。默认勾选转写与当前克隆引擎所需的模型（Whisper + Qwen3-TTS 或 ZipVoice）；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
                   </p>
                 </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">代理端口</span>
+                    <span class="setting-note">模型下载通过本地 SOCKS5 代理 127.0.0.1:端口 连接；留空则不走代理，直接连接下载</span>
+                  </div>
+                  <div class="setting-control">
+                    <input id="proxyPort" class="mini-input port-input" inputmode="numeric" maxlength="5" placeholder="留空直连" />
+                  </div>
+                </div>
+                <p id="proxyStatus" class="status"></p>
                 <div id="modelFileList" class="model-list model-file-list"></div>
                 <div class="modal-actions model-actions">
                   <span id="modelFileStatus" class="status"></span>

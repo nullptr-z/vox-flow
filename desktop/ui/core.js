@@ -12,6 +12,8 @@ const state = {
     hotkey: DEFAULT_HOTKEY,
     send_hotkey: "",
     language: "zh",
+    zh_correct: true,
+    hotword_packs: [],
     voice: "",
     input_device: "",
     mode: "hold",
@@ -21,7 +23,7 @@ const state = {
     output_device: "",
     send_device: "",
     floating: true,
-    proxy_port: "7890",
+    proxy_port: "",
     clone_engine: "qwen3",
     qwen3_temperature: 0.9,
     qwen3_repetition_penalty: 1.05,
@@ -139,6 +141,10 @@ function renderSettings() {
   });
   $("language").value = s.language === "en" ? "en" : "zh";
   $("autoCopy").checked = s.auto_copy;
+  if ($("zhCorrect")) $("zhCorrect").checked = s.zh_correct !== false;
+  if ($("hotwordWow")) {
+    $("hotwordWow").checked = (s.hotword_packs || []).includes("wow");
+  }
   $("autoPlay").checked = s.auto_play;
   if ($("autoSend")) $("autoSend").checked = s.auto_send;
   updateOutputInfo();

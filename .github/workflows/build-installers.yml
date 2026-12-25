@@ -114,8 +114,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 120
     env:
-      # build.rs builds qwentts.cpp as a universal (arm64 + x86_64) shared library.
-      VOX_FLOW_MACOS_UNIVERSAL: "1"
+      # Apple Silicon only: ort-sys 2.0.0-rc.15 (ONNX Runtime 1.31) ships no
+      # x86_64-apple-darwin binaries, so a universal build fails in ort-sys
+      # ("no prebuilt binaries available for target x86_64-apple-darwin").
       # espeak-ng's compiledata.c stores paths in fixed buffers sized from
       # N_PATH_HOME (160), so the deep runner workspace path
       # (.../vox-flow/vox-flow/desktop/src-tauri/target/aarch64-apple-darwin/
@@ -136,26 +137,26 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: aarch64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri -> target
-          key: macos-universal
+          key: macos-aarch64
 
       - name: Install frontend CLI
         working-directory: desktop
         run: npm ci
 
-      - name: Build Tauri app (universal DMG)
+      - name: Build Tauri app (aarch64 DMG)
         working-directory: desktop
-        run: npx tauri build --target universal-apple-darwin --bundles dmg
+        run: npx tauri build --target aarch64-apple-darwin --bundles dmg
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
           name: vox-flow-macos
-          path: /tmp/t/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: /tmp/t/aarch64-apple-darwin/release/bundle/dmg/*.dmg
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')

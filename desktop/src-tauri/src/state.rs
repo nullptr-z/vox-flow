@@ -152,6 +152,7 @@ pub(crate) fn settle_status(app: &AppHandle, expected: &str) {
 }
 
 pub(crate) fn transcribe_cached(
+    app: &AppHandle,
     state: &AppState,
     model_path: &Path,
     mono: &[f32],
@@ -180,7 +181,21 @@ pub(crate) fn transcribe_cached(
             .map(|c| c.ctx.clone())
             .ok_or_else(|| "模型加载失败".to_string())?
     };
-    crate::stt::transcribe_with_ctx(&ctx, mono, sample_rate, language, duration)
+    let (correct_zh, hotword_packs) = state
+        .settings
+        .lock()
+        .map(|s| (s.zh_correct, s.hotword_packs.clone()))
+        .unwrap_or((true, Vec::new()));
+    let hotwords = crate::hotwords::resolve(app, &hotword_packs);
+    crate::stt::transcribe_with_ctx(
+        &ctx,
+        mono,
+        sample_rate,
+        language,
+        duration,
+        correct_zh,
+        &hotwords,
+    )
 }
 
 /// Run `f` with the cached ZipVoice ONNX engine (loaded on first use).

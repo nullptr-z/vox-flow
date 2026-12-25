@@ -1,3 +1,30 @@
+/* ---------- hotword pack download ---------- */
+
+async function ensureHotwordPack(packId) {
+  const id = `hotword:${packId}`;
+  const f = state.modelFiles.find((x) => x.id === id);
+  if (!f || f.installed) return true;
+  if (state.modelBusy) {
+    setStatus("有模型正在下载，请稍后再开启热词", "busy");
+    return false;
+  }
+  state.modelBusy = true;
+  state.modelProgress = {};
+  setStatus(`正在下载${f.label}…`, "busy");
+  if (typeof renderModelFiles === "function") renderModelFiles();
+  try {
+    await invoke("download_model_files", { ids: [id] });
+    setStatus(`${f.label}已下载`, "ok");
+    return true;
+  } catch (e) {
+    setStatus(String(e), "error");
+    return false;
+  } finally {
+    state.modelBusy = false;
+    if (typeof loadModelFiles === "function") await loadModelFiles();
+  }
+}
+
 /* ---------- push-to-talk recording ---------- */
 
 async function startRecording() {
@@ -462,6 +489,22 @@ async function init() {
   $("autoCopy").addEventListener("change", (e) =>
     patchSettings({ auto_copy: e.target.checked })
   );
+  if ($("zhCorrect")) {
+    $("zhCorrect").addEventListener("change", (e) =>
+      patchSettings({ zh_correct: e.target.checked })
+    );
+  }
+  if ($("hotwordWow")) {
+    $("hotwordWow").addEventListener("change", async (e) => {
+      const checked = e.target.checked;
+      const packs = new Set(state.settings.hotword_packs || []);
+      if (checked) packs.add("wow");
+      else packs.delete("wow");
+      const ok = await patchSettings({ hotword_packs: [...packs] });
+      if (!ok) return;
+      if (checked) await ensureHotwordPack("wow");
+    });
+  }
   $("autoPlay").addEventListener("change", (e) =>
     patchSettings({ auto_play: e.target.checked })
   );

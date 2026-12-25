@@ -153,6 +153,30 @@ pub fn find_whisper(app: &AppHandle) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// Locate a downloaded hotword lexicon file (e.g. `wow.txt`) under
+/// `models/hotwords/` in the app data dir, resources, or dev checkout.
+pub fn find_hotword(app: &AppHandle, file: &str) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("hotwords").join(file));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join("hotwords").join(file));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("hotwords").join(file));
+        }
+    }
+    candidates.push(
+        crate::state::repo_root()
+            .join("models")
+            .join("hotwords")
+            .join(file),
+    );
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 fn zipvoice_dir_valid(dir: &Path) -> bool {
     crate::zipvoice::MODEL_FILES
         .iter()
@@ -244,6 +268,16 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             installed: find_zipvoice(app).is_some(),
         },
     ];
+    for p in crate::hotwords::PACKS {
+        out.push(ModelFileInfo {
+            id: format!("hotword:{}", p.id),
+            label: p.label.to_string(),
+            note: p.note.to_string(),
+            group: "热词组".to_string(),
+            required: false,
+            installed: find_hotword(app, p.file_name).is_some(),
+        });
+    }
     for p in crate::piper::list_presets(app) {
         out.push(ModelFileInfo {
             id: format!("piper:{}", p.id),
@@ -730,6 +764,47 @@ fn download_piper(app: &AppHandle, _id: &str, preset_id: &str) -> Result<(), Str
     crate::piper::download_preset(app, preset_id).map(|_| ())
 }
 
+fn download_hotword(app: &AppHandle, pack: &crate::hotwords::HotwordPack) -> Result<(), String> {
+    let dir = models_dir(app)?.join("hotwords");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建热词目录失败: {e}"))?;
+    let id = format!("hotword:{}", pack.id);
+    emit_progress(
+        app,
+        &id,
+        "start",
+        0,
+        &format!("正在下载{}…", pack.label),
+    );
+    let tmp = dir.join(format!("{}.part", pack.file_name));
+    let urls: Vec<String> = pack.urls.iter().map(|u| u.to_string()).collect();
+    download_from_mirrors(app, &id, &urls, &tmp, 0, pack.size_hint, pack.file_name)?;
+    emit_progress(app, &id, "progress", 99, "正在校验热词包…");
+    let count = match std::fs::read_to_string(&tmp) {
+        Ok(text) => crate::hotwords::parse_lexicon(&text).len(),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("读取热词包失败: {e}"));
+        }
+    };
+    if count < crate::hotwords::MIN_LEXICON_TERMS {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("热词包内容无效（仅解析到 {count} 条术语）"));
+    }
+    let dest = dir.join(pack.file_name);
+    if dest.exists() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    std::fs::rename(&tmp, &dest).map_err(|e| format!("保存热词包失败: {e}"))?;
+    emit_progress(
+        app,
+        &id,
+        "done",
+        100,
+        &format!("{}已安装（{count} 条术语）", pack.label),
+    );
+    Ok(())
+}
+
 /// Download one model by id. Emits `model-download` progress events.
 pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     if id == "whisper" {
@@ -743,6 +818,11 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     }
     if let Some(preset_id) = id.strip_prefix("piper:") {
         return download_piper(app, id, preset_id);
+    }
+    if let Some(pack_id) = id.strip_prefix("hotword:") {
+        let pack = crate::hotwords::pack(pack_id)
+            .ok_or_else(|| format!("未知热词包: {pack_id}"))?;
+        return download_hotword(app, pack);
     }
     Err(format!("未知模型: {id}"))
 }
