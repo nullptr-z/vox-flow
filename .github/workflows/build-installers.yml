@@ -1,4 +1,4 @@
-name: Build Windows installer
+name: Build release installers
 
 on:
   workflow_dispatch:
@@ -104,18 +104,68 @@ jobs:
           name: vox-flow-windows
           path: D:\t\release\bundle\nsis\*.exe
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      # build.rs builds qwentts.cpp as a universal (arm64 + x86_64) shared library.
+      VOX_FLOW_MACOS_UNIVERSAL: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: macos-universal
+
+      - name: Install frontend CLI
         working-directory: desktop
+        run: npm ci
+
+      - name: Build Tauri app (universal DMG)
+        working-directory: desktop
+        run: npx tauri build --target universal-apple-darwin --bundles dmg
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: vox-flow-macos
+          path: desktop/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: vox-flow-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          $ErrorActionPreference = 'Continue'
-          $tag = "${{ github.ref_name }}"
-          $exe = Get-ChildItem "$env:CARGO_TARGET_DIR\release\bundle\nsis\*.exe" | Select-Object -First 1
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $exe.FullName --clobber
-          } else {
-            gh release create $tag $exe.FullName --title "Vox Flow $tag" --generate-notes
-          }
+          set -euo pipefail
+          ls -lh dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "Vox Flow $TAG" --generate-notes
+          fi

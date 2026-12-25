@@ -117,6 +117,12 @@ fn build_qwen3tts() {
         cfg.define("GGML_METAL_EMBED_LIBRARY", "ON");
         // Resolve @rpath/libggml*.dylib relative to the directory holding libqwen.dylib.
         cfg.define("CMAKE_BUILD_RPATH", "@loader_path");
+        if std::env::var("VOX_FLOW_MACOS_UNIVERSAL").is_ok_and(|v| v == "1") {
+            // Tauri builds universal apps by running cargo once per architecture.
+            // Build the shared library as a fat binary so both runs produce the
+            // same universal dylibs that get bundled into the app.
+            cfg.define("CMAKE_OSX_ARCHITECTURES", "arm64;x86_64");
+        }
     }
     if cfg!(target_os = "windows") {
         // Portable AVX2 baseline (same as whisper.cpp in CI).
@@ -212,16 +218,9 @@ fn copy_qwen_libs(lib_dir: &Path, dest: &Path) {
         let src = entry.path();
         let dst = dest.join(&name);
         let _ = fs::remove_file(&dst);
-        let is_symlink = fs::symlink_metadata(&src)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        if is_symlink {
-            #[cfg(unix)]
-            if let Ok(target) = fs::read_link(&src) {
-                let _ = std::os::unix::fs::symlink(&target, &dst);
-                continue;
-            }
-        }
+        // Dereference symlinks (libggml*.dylib -> libggml*.1.dylib -> ...) so
+        // every bundled file is a regular file; Tauri resource bundling and
+        // macOS codesign handle regular files reliably.
         let _ = fs::copy(&src, &dst);
     }
 }
