@@ -150,8 +150,14 @@ where
             Some(name) => match crate::recorder::find_input_device(&host, name) {
                 Ok(device) => device,
                 Err(e) => {
-                    let _ = ready_tx.send(Err(e));
-                    return;
+                    crate::diag::log(&format!("{e}; 回退到系统默认麦克风"));
+                    match host.default_input_device() {
+                        Some(device) => device,
+                        None => {
+                            let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
+                            return;
+                        }
+                    }
                 }
             },
             None => match host.default_input_device() {

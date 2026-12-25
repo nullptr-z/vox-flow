@@ -11,12 +11,15 @@ const state = {
   settings: {
     hotkey: DEFAULT_HOTKEY,
     send_hotkey: "",
+    language: "zh",
+    voice: "",
     input_device: "",
     mode: "hold",
     auto_copy: true,
     auto_play: false,
-    output_to_mic: false,
+    auto_send: false,
     output_device: "",
+    send_device: "",
     floating: true,
     proxy_port: "7890",
     clone_engine: "qwen3",
@@ -72,16 +75,9 @@ function updateOutputInfo() {
   const el = $("outputInfo");
   if (!el) return;
   const s = state.settings;
-  const dev = (s.output_device || "").trim();
-  if (s.output_to_mic) {
-    el.textContent = dev
-      ? `朗读声会送到：${dev}`
-      : "已开启「输出到麦克风」，但还没选虚拟声卡";
-  } else if (dev) {
-    el.textContent = `已选虚拟声卡：${dev}（打开「输出到麦克风」后朗读声才会送过去）`;
-  } else {
-    el.textContent = "朗读声：从电脑扬声器 / 耳机播放";
-  }
+  const out = (s.output_device || "").trim() || "系统默认输出";
+  const send = (s.send_device || "").trim() || "系统默认输出";
+  el.textContent = `朗读：${out} · 发送：${send}`;
 }
 
 /* ---------- hotkey formatting ---------- */
@@ -141,9 +137,10 @@ function renderSettings() {
   document.querySelectorAll(".seg-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === s.mode);
   });
+  $("language").value = s.language === "en" ? "en" : "zh";
   $("autoCopy").checked = s.auto_copy;
   $("autoPlay").checked = s.auto_play;
-  $("outputToMic").checked = s.output_to_mic;
+  if ($("autoSend")) $("autoSend").checked = s.auto_send;
   updateOutputInfo();
   $("floatingToggle").checked = s.floating;
   if ($("proxyPort")) $("proxyPort").value = s.proxy_port || "";
@@ -175,6 +172,8 @@ function renderSettings() {
 
   const devSel = $("outputDevice");
   devSel.value = s.output_device || "";
+  const sendSel = $("sendDevice");
+  if (sendSel) sendSel.value = s.send_device || "";
   const inputSel = $("inputDevice");
   if (inputSel) {
     const current = (s.input_device || "").trim();
@@ -238,26 +237,30 @@ async function patchSettings(patch) {
 }
 
 async function loadOutputDevices() {
-  const sel = $("outputDevice");
   let devices = [];
   try {
     devices = await invoke("list_output_devices");
   } catch (e) {
     console.error("枚举输出设备失败", e);
   }
-  sel.innerHTML = "";
-  const def = document.createElement("option");
-  def.value = "";
-  def.textContent = "系统默认输出";
-  sel.appendChild(def);
-  for (const name of devices || []) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  }
-  sel.value = state.settings.output_device || "";
-  if (sel.value !== (state.settings.output_device || "")) sel.value = "";
+  const fill = (sel, current) => {
+    if (!sel) return;
+    sel.innerHTML = "";
+    const def = document.createElement("option");
+    def.value = "";
+    def.textContent = "跟随系统默认";
+    sel.appendChild(def);
+    for (const name of devices || []) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      sel.appendChild(opt);
+    }
+    sel.value = current || "";
+    if (sel.value !== (current || "")) sel.value = "";
+  };
+  fill($("outputDevice"), state.settings.output_device);
+  fill($("sendDevice"), state.settings.send_device);
 }
 
 async function loadInputDevices() {
@@ -455,6 +458,16 @@ function cloneEngineLabel() {
   return state.settings.clone_engine === "zipvoice" ? "ZipVoice" : "Qwen3-TTS";
 }
 
+/** Programmatically select a voice (default when `value` is empty/missing) and persist it. */
+async function selectVoice(value) {
+  const select = $("voice");
+  select.value = value || "";
+  if (!value || select.value !== value) {
+    applyLanguageVoice();
+  }
+  await patchSettings({ voice: select.value });
+}
+
 function applyLanguageVoice() {
   const lang = $("language").value;
   const select = $("voice");
@@ -559,9 +572,18 @@ async function loadVoices() {
     }
     select.appendChild(group);
   }
-  const hasPrev = prev && [...select.options].some((o) => o.value === prev);
-  if (hasPrev) select.value = prev;
-  else applyLanguageVoice();
+  const desired = prev || state.settings.voice || "";
+  const hasDesired = desired && [...select.options].some((o) => o.value === desired);
+  if (hasDesired) {
+    select.value = desired;
+  } else {
+    applyLanguageVoice();
+    // The saved voice no longer exists (deleted profile, uninstalled model or
+    // missing system voice): fall back to the default and persist it.
+    if ((state.settings.voice || "") !== select.value) {
+      patchSettings({ voice: select.value });
+    }
+  }
 }
 
 let refTextResolver = null;
@@ -645,7 +667,7 @@ async function enrollVoice() {
       referenceText: edited,
     });
     await loadVoices();
-    $("voice").value = `clone:${profile.id}`;
+    await selectVoice(`clone:${profile.id}`);
     setStatus(`已创建音色「${profile.name}」：之后点「朗读」就会用这个声音`, "ok");
   } catch (e) {
     setStatus(String(e), "error");

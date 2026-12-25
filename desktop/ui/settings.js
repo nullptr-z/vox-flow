@@ -231,7 +231,7 @@ async function renderPiperSection() {
     row.appendChild(
       makeRowButton("使用", async () => {
         await loadVoices();
-        $("voice").value = `piper:${m.id}`;
+        await selectVoice(`piper:${m.id}`);
         closeSettings();
         setStatus(`已选择语音模型「${m.name}」`, "ok");
       })
@@ -251,7 +251,7 @@ async function importModel() {
     try {
       const m = await invoke("install_piper_model", { path });
       await loadVoices();
-      $("voice").value = `piper:${m.id}`;
+      await selectVoice(`piper:${m.id}`);
       setStatus(`已导入语音模型「${m.name}」并选中`, "ok");
       setModelStatus(`已导入「${m.name}」`, "ok");
     } catch (e) {
@@ -274,10 +274,7 @@ async function removeModel(id) {
     await invoke("delete_piper_model", { id });
     const wasSelected = $("voice").value === `piper:${id}`;
     await loadVoices();
-    if (wasSelected) {
-      $("voice").value = "";
-      applyLanguageVoice();
-    }
+    if (wasSelected) await selectVoice("");
     setStatus("已删除模型，系统 TTS 仍可用", "ok");
     setModelStatus("已删除模型", "ok");
   } catch (e) {
@@ -498,7 +495,7 @@ async function enrollFromCorpus() {
       referenceText: edited,
     });
     await loadVoices();
-    $("voice").value = `clone:${profile.id}`;
+    await selectVoice(`clone:${profile.id}`);
     setStatus(`已用所选录音创建音色「${profile.name}」`, "ok");
     setCorpusStatus(`已创建音色「${profile.name}」`, "ok");
     await renderVoiceProfiles();
@@ -549,7 +546,7 @@ async function renderVoiceProfiles() {
       row.appendChild(
         makeRowButton("使用", async () => {
           await loadVoices();
-          $("voice").value = `clone:${p.id}`;
+          await selectVoice(`clone:${p.id}`);
           setStatus(`已选择音色「${p.name}」`, "ok");
           closeSettings();
         })
@@ -590,10 +587,7 @@ async function removeVoiceProfile(p) {
     await invoke("delete_clone_voice", { id: p.id });
     const wasSelected = $("voice").value === `clone:${p.id}`;
     await loadVoices();
-    if (wasSelected) {
-      $("voice").value = "";
-      applyLanguageVoice();
-    }
+    if (wasSelected) await selectVoice("");
     setVoiceProfileStatus(`已删除音色「${p.name}」`, "ok");
     setStatus(`已删除音色「${p.name}」`, "ok");
   } catch (e) {

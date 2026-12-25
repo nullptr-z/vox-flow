@@ -79,7 +79,14 @@ pub fn start(input_device: Option<&str>) -> Result<Recording, String> {
     let handle = std::thread::spawn(move || -> Result<(Vec<f32>, u32), String> {
         let host = cpal::default_host();
         let device = match selected.as_deref() {
-            Some(name) => find_input_device(&host, name)?,
+            Some(name) => match find_input_device(&host, name) {
+                Ok(device) => device,
+                Err(e) => {
+                    crate::diag::log(&format!("{e}; 回退到系统默认麦克风"));
+                    host.default_input_device()
+                        .ok_or("找不到麦克风设备")?
+                }
+            },
             None => host
                 .default_input_device()
                 .ok_or("找不到麦克风设备")?,

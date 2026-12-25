@@ -17,15 +17,22 @@ pub struct Settings {
     /// Global shortcut that synthesizes the current text and sends it to the mic device.
     /// Empty means disabled.
     pub send_hotkey: String,
+    /// Recognition / TTS language: "zh" (default) or "en".
+    pub language: String,
+    /// Selected output voice: a system voice name, "clone:<id>" or "piper:<id>".
+    /// Empty means the default voice for `language`.
+    pub voice: String,
     /// "hold" (push-to-talk) or "continuous" (always listening).
     pub mode: String,
     pub auto_copy: bool,
     pub auto_play: bool,
-    /// When enabled, synthesized speech is routed to `output_device` (a virtual mic)
-    /// and transcription automatically triggers synthesis.
-    pub output_to_mic: bool,
-    /// Output device name; empty means the system default output.
+    /// When enabled, transcription automatically sends the speech to `send_device`.
+    pub auto_send: bool,
+    /// Playback output device for 朗读 / auto-play; empty means follow the system default output.
     pub output_device: String,
+    /// Output device for the 发送 button / send hotkey (e.g. a virtual sound card or
+    /// headphones); empty means follow the system default output.
+    pub send_device: String,
     /// Show the floating status pill.
     pub floating: bool,
     /// Local SOCKS5 proxy port on 127.0.0.1 used for model downloads.
@@ -53,11 +60,14 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.to_string(),
             input_device: String::new(),
             send_hotkey: String::new(),
+            language: "zh".to_string(),
+            voice: String::new(),
             mode: "hold".to_string(),
             auto_copy: true,
             auto_play: false,
-            output_to_mic: false,
+            auto_send: false,
             output_device: String::new(),
+            send_device: String::new(),
             floating: true,
             proxy_port: "7890".to_string(),
             zipvoice_speed: crate::zipvoice::DEFAULT_SPEED,
@@ -79,10 +89,15 @@ impl Settings {
         }
         self.input_device = self.input_device.trim().to_string();
         self.send_hotkey = self.send_hotkey.trim().to_string();
+        if self.language != "en" {
+            self.language = "zh".to_string();
+        }
+        self.voice = self.voice.trim().to_string();
         if self.mode != "continuous" {
             self.mode = "hold".to_string();
         }
         self.output_device = self.output_device.trim().to_string();
+        self.send_device = self.send_device.trim().to_string();
         self.proxy_port = self.proxy_port.trim().to_string();
         if self.clone_engine != "zipvoice" {
             self.clone_engine = "qwen3".to_string();
@@ -172,7 +187,33 @@ pub fn load(app: &AppHandle) -> Settings {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     settings.normalize();
+    if sanitize_devices(&mut settings) {
+        let _ = save(app, &settings);
+    }
     settings
+}
+
+/// Clear device selections that no longer exist on this machine so they fall
+/// back to the system default (and persist that reset).
+fn sanitize_devices(settings: &mut Settings) -> bool {
+    let mut changed = false;
+    if !settings.input_device.is_empty() {
+        let inputs = crate::recorder::list_input_devices();
+        if !inputs.iter().any(|n| n == &settings.input_device) {
+            settings.input_device.clear();
+            changed = true;
+        }
+    }
+    if !settings.output_device.is_empty() || !settings.send_device.is_empty() {
+        let outputs = crate::player::list_output_devices();
+        for slot in [&mut settings.output_device, &mut settings.send_device] {
+            if !slot.is_empty() && !outputs.iter().any(|n| n == &*slot) {
+                slot.clear();
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {

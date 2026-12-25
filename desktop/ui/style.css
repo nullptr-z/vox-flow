@@ -349,13 +349,13 @@ textarea::placeholder {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .toggles {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 7px;
 }
 
 .switch {
@@ -412,7 +412,31 @@ textarea::placeholder {
 .actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+}
+
+.bottombar .btn {
+  padding: 5px 9px;
+  font-size: 11.5px;
+}
+
+.bottombar .switch {
+  gap: 4px;
+  font-size: 10.5px;
+}
+
+.bottombar .slider {
+  width: 22px;
+  height: 13px;
+}
+
+.bottombar .slider::after {
+  width: 9px;
+  height: 9px;
+}
+
+.bottombar .switch input:checked + .slider::after {
+  transform: translateX(9px);
 }
 
 .btn {

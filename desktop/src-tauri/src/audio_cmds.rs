@@ -231,16 +231,6 @@ pub fn synthesize(
         return Err("待合成的文本为空".to_string());
     }
     let force_mic = to_mic.unwrap_or(false);
-    if force_mic {
-        let has_device = state
-            .settings
-            .lock()
-            .map(|s| !s.output_device.trim().is_empty())
-            .unwrap_or(false);
-        if !has_device {
-            return Err("请先在设置里选好虚拟声卡（输出到麦克风）".to_string());
-        }
-    }
     let voice = voice.filter(|v| !v.trim().is_empty());
 
     let (
@@ -422,21 +412,22 @@ pub fn synthesize(
     })
 }
 
-/// Decide which output device to play on, matching the settings semantics:
-/// `force_mic` (send key) always targets the configured virtual device.
-fn playback_device(state: &AppState, force_mic: bool) -> Option<String> {
+/// Decide which output device to play on: the 发送 button / send hotkey
+/// (`force_mic`) targets `send_device`, 朗读 / auto-play targets
+/// `output_device`. An empty setting means follow the system default output.
+fn playback_device(state: &AppState, force_mic: bool) -> Result<Option<String>, String> {
     let settings = state
         .settings
         .lock()
         .map(|s| s.clone())
         .unwrap_or_else(|_| Settings::default());
-    if force_mic {
-        Some(settings.output_device).filter(|d| !d.trim().is_empty())
-    } else if settings.output_to_mic && !settings.output_device.trim().is_empty() {
-        Some(settings.output_device)
+    let device = if force_mic {
+        settings.send_device
     } else {
-        None
-    }
+        settings.output_device
+    };
+    let device = device.trim().to_string();
+    Ok(if device.is_empty() { None } else { Some(device) })
 }
 
 /// Start a live playback stream at `src_rate` and let `produce` push chunks
@@ -451,7 +442,7 @@ fn run_stream(
     force_mic: bool,
     produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool, &Arc<AtomicBool>) -> Result<bool, String>,
 ) -> Result<(Vec<f32>, bool), String> {
-    let device = playback_device(state, force_mic);
+    let device = playback_device(state, force_mic)?;
     stop_player(state);
     let app_done = app.clone();
     let (player, sink) = crate::player::play_stream(device.as_deref(), src_rate, move || {
@@ -511,7 +502,7 @@ pub(crate) fn play_audio_inner(
     force_mic: bool,
 ) -> Result<(), String> {
     stop_player(state);
-    let device = playback_device(state, force_mic);
+    let device = playback_device(state, force_mic)?;
     let app_done = app.clone();
     let player = crate::player::play_file(Path::new(path), device.as_deref(), move || {
         settle_status(&app_done, "speaking");

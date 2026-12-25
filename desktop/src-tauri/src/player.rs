@@ -127,6 +127,24 @@ fn find_output_device(host: &cpal::Host, name: &str) -> Result<cpal::Device, Str
     Err(format!("找不到输出设备: {name}"))
 }
 
+/// Resolve a configured output device; if it is unavailable (unplugged /
+/// renamed), fall back to the system default output.
+fn resolve_output_device(
+    host: &cpal::Host,
+    name: Option<&str>,
+) -> Result<cpal::Device, String> {
+    if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
+        match find_output_device(host, name) {
+            Ok(device) => return Ok(device),
+            Err(e) => {
+                crate::diag::log(&format!("{e}; 回退到系统默认输出"));
+            }
+        }
+    }
+    host.default_output_device()
+        .ok_or_else(|| "找不到音频输出设备".to_string())
+}
+
 /// Play an audio file (wav, etc.) through `device` (or the default output when `None`).
 /// `on_finished` runs on the playback thread once playback stops or completes.
 pub fn play_file(
@@ -147,12 +165,7 @@ pub fn play_file(
             }
 
             let host = cpal::default_host();
-            let dev = match device.as_deref() {
-                Some(name) if !name.trim().is_empty() => find_output_device(&host, name)?,
-                _ => host
-                    .default_output_device()
-                    .ok_or_else(|| "找不到音频输出设备".to_string())?,
-            };
+            let dev = resolve_output_device(&host, device.as_deref())?;
             let supported = dev
                 .default_output_config()
                 .map_err(|e| format!("读取输出设备配置失败: {e}"))?;
@@ -247,12 +260,7 @@ pub fn play_stream(
     let handle = std::thread::spawn(move || {
         let result = (|| -> Result<(), String> {
             let host = cpal::default_host();
-            let dev = match device.as_deref() {
-                Some(name) if !name.trim().is_empty() => find_output_device(&host, name)?,
-                _ => host
-                    .default_output_device()
-                    .ok_or_else(|| "找不到音频输出设备".to_string())?,
-            };
+            let dev = resolve_output_device(&host, device.as_deref())?;
             let supported = dev
                 .default_output_config()
                 .map_err(|e| format!("读取输出设备配置失败: {e}"))?;

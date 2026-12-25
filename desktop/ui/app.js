@@ -154,12 +154,15 @@ async function handleTranscription(res, opts = {}) {
       steps.push("复制失败");
     }
   }
-  const shouldSpeak = state.settings.auto_play || state.settings.output_to_mic;
+  // 自动发送 sends to the configured send device; otherwise 自动播放 plays
+  // through the normal output device. 自动发送 takes precedence when both are on.
+  const autoSend = state.settings.auto_send;
+  const shouldSpeak = autoSend || state.settings.auto_play;
   if (shouldSpeak) {
-    setStatus([...steps, "正在合成…"].join(" · "), "busy");
-    const ok = await doSynthesize(text);
+    setStatus([...steps, autoSend ? "正在发送…" : "正在合成…"].join(" · "), "busy");
+    const ok = await doSynthesize(text, autoSend ? { toMic: true } : {});
     if (ok) {
-      steps.push(state.settings.output_to_mic ? "已送到虚拟声卡" : "正在播放");
+      steps.push(autoSend ? "已发送" : "正在播放");
       setDot("ok");
       setStatus(steps.join(" · "), "ok");
     }
@@ -173,6 +176,7 @@ async function doSynthesize(textOverride, opts = {}) {
   const text = (textOverride || $("text").value).trim();
   if (!text || state.synthesizing) return false;
   state.synthesizing = true;
+  state.sending = Boolean(opts.toMic);
   $("synthBtn").disabled = true;
   if ($("sendBtn")) $("sendBtn").disabled = true;
   $("synthBtn").textContent = "合成中…";
@@ -193,6 +197,7 @@ async function doSynthesize(textOverride, opts = {}) {
     return false;
   } finally {
     state.synthesizing = false;
+    state.sending = false;
     $("synthBtn").textContent = "朗读";
     $("synthBtn").disabled = !$("text").value.trim();
     if ($("sendBtn")) $("sendBtn").disabled = !$("text").value.trim();
@@ -209,11 +214,11 @@ async function sendToMic() {
     return;
   }
   setDot("busy");
-  setStatus("正在发送到麦克风…", "busy");
+  setStatus("正在发送…", "busy");
   const ok = await doSynthesize(text, { toMic: true });
   if (ok) {
     setDot("ok");
-    setStatus("已发送到麦克风", "ok");
+    setStatus("已发送", "ok");
   } else {
     setDot($("text").value.trim() ? "ok" : "");
   }
@@ -279,12 +284,9 @@ async function initEvents() {
   await tauri.event.listen("model-download", (event) => onModelProgress(event.payload));
   await tauri.event.listen("synth-streaming", () => {
     if (!state.synthesizing) return;
-    $("synthBtn").textContent = "播放中…";
+    $("synthBtn").textContent = state.sending ? "发送中…" : "播放中…";
     setDot("ok");
-    setStatus(
-      state.settings.output_to_mic ? "正在送到虚拟声卡…" : "正在播放…",
-      "ok"
-    );
+    setStatus(state.sending ? "正在发送…" : "正在播放…", "ok");
   });
   await tauri.event.listen("continuous-result", (event) => {
     handleTranscription(event.payload, { append: true });
@@ -296,7 +298,22 @@ async function initEvents() {
     const st = event.payload && event.payload.state;
     // Show the stop button only while playback is actually active.
     $("stopBtn").hidden = st !== "speaking";
-    if (!state.listening) return;
+    if (!state.listening) {
+      // Playback finished (or was stopped): settle the playback status text so
+      // "正在播放…" / "正在发送…" does not hang around forever.
+      if (st === "idle") {
+        const cur = $("status").textContent || "";
+        if (cur.includes("正在播放") || cur.includes("正在发送")) {
+          const done = cur
+            .replace("正在播放…", "播放完成")
+            .replace("正在播放", "播放完成")
+            .replace("正在发送…", "已发送")
+            .replace("正在发送", "已发送");
+          setStatus(done, "ok");
+        }
+      }
+      return;
+    }
     if (st === "recording") {
       setDot("rec");
       setStatus("检测到语音…", "rec");
@@ -305,10 +322,7 @@ async function initEvents() {
       setStatus("正在转写…", "busy");
     } else if (st === "speaking") {
       setDot("ok");
-      setStatus(
-        state.settings.output_to_mic ? "正在送到虚拟声卡…" : "正在播放…",
-        "ok"
-      );
+      setStatus("正在播放…", "ok");
     } else if (st === "idle") {
       if (!state.busy) {
         setDot("listening");
@@ -410,15 +424,20 @@ async function init() {
     const ok = await doSynthesize();
     if (ok) {
       setDot("ok");
-      setStatus(
-        state.settings.output_to_mic ? "正在送到虚拟声卡" : "正在播放",
-        "ok"
-      );
+      setStatus("正在播放", "ok");
     }
   });
   $("stopBtn").addEventListener("click", doStop);
   $("text").addEventListener("input", updateCharCount);
-  $("language").addEventListener("change", applyLanguageVoice);
+  $("language").addEventListener("change", async (e) => {
+    const ok = await patchSettings({ language: e.target.value });
+    if (!ok) return;
+    applyLanguageVoice();
+    await patchSettings({ voice: $("voice").value });
+  });
+  $("voice").addEventListener("change", (e) =>
+    patchSettings({ voice: e.target.value })
+  );
 
   document.querySelectorAll(".seg-btn").forEach((btn) => {
     btn.addEventListener("click", () => setMode(btn.dataset.mode));
@@ -446,15 +465,22 @@ async function init() {
   $("autoPlay").addEventListener("change", (e) =>
     patchSettings({ auto_play: e.target.checked })
   );
+  if ($("autoSend")) {
+    $("autoSend").addEventListener("change", (e) =>
+      patchSettings({ auto_send: e.target.checked })
+    );
+  }
   $("floatingToggle").addEventListener("change", (e) =>
     patchSettings({ floating: e.target.checked })
-  );
-  $("outputToMic").addEventListener("change", (e) =>
-    patchSettings({ output_to_mic: e.target.checked })
   );
   $("outputDevice").addEventListener("change", (e) =>
     patchSettings({ output_device: e.target.value })
   );
+  if ($("sendDevice")) {
+    $("sendDevice").addEventListener("change", (e) =>
+      patchSettings({ send_device: e.target.value })
+    );
+  }
   $("inputDevice").addEventListener("change", (e) =>
     patchSettings({ input_device: e.target.value })
   );

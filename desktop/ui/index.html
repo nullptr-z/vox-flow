@@ -85,6 +85,11 @@
             <span class="slider"></span>
             <span class="switch-label">自动播放</span>
           </label>
+          <label class="switch" title="转写完成后自动发送到发送输出设备（设置里可指定为虚拟声卡或耳机通道）">
+            <input type="checkbox" id="autoSend" />
+            <span class="slider"></span>
+            <span class="switch-label">自动发送</span>
+          </label>
         </div>
         <div class="actions">
           <button id="stopBtn" class="btn ghost" hidden>■ 停止</button>
@@ -207,19 +212,16 @@
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">输出设备</span>
-                    <span class="setting-note">朗读声音要送到哪里。做「输出到麦克风」时选虚拟声卡：macOS 装 BlackHole，Windows 装 VB-Cable；选好后还要打开上面的开关，朗读声才会送过去。只是自己听就保持「系统默认输出」，声音会从电脑扬声器或耳机出来</span>
+                    <span class="setting-note">朗读和自动播放使用的输出设备；选「跟随系统默认」时跟着电脑「声音」设置里的默认输出设备走</span>
                   </div>
-                  <select id="outputDevice" class="mini-select device-select" title="朗读声音要送去的设备（虚拟声卡）"></select>
+                  <select id="outputDevice" class="mini-select device-select" title="朗读使用的输出设备"></select>
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">输出到麦克风</span>
-                    <span class="setting-note">会把转换的语音发送到麦克风输入设备；在微信、会议软件里把麦克风选成同一个这个麦克风，可以直接发送语音</span>
+                    <span class="setting-label">发送输出设备</span>
+                    <span class="setting-note">「发送」按钮和发送快捷键使用的输出设备，例如虚拟声卡（macOS：BlackHole 2ch，Windows：VB-Cable）或耳机通道；微信、会议软件里把麦克风选成同一个虚拟声卡即可直接发语音</span>
                   </div>
-                  <label class="switch" title="转成文字后自动用语音念出来，并送进所选虚拟声卡（输入设备-麦克风）">
-                    <input type="checkbox" id="outputToMic" />
-                    <span class="slider"></span>
-                  </label>
+                  <select id="sendDevice" class="mini-select device-select" title="发送按钮使用的输出设备"></select>
                 </div>
               </section>
             </div>
