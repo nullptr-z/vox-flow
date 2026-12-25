@@ -317,3 +317,13 @@
 - 测试：`correct::tests` 9 项、`hotwords::tests` 7 项通过，覆盖 排面行→拍卖行、乌妖王→巫妖王、实验时/使用时不被误改、已知词不改写；另用 jieba 词典 + 仓库中文语料做过碰撞估算，词频 ≥10 门槛下样本误报为 0。
 - 局限：只处理单音节近音（同声母同声调、编辑距离 ≤2）；多音节错、声母/声调不同、生僻 3 字专名（德鲁伊/巫妖王等不在 jieba 常见词）在词库模式下不自动纠正，需自定义热词；2 字不处理；拼音使用 pinyin crate 主读音（多音字如「行」在词条与窗口间取值一致时才匹配）。
 - 状态：本次 3 字近音改动在工作区未提交（`correct.rs`、`hotwords.rs`，连同本地其他 UI/版本未提交改动）。
+
+## 2026-12-25 Whisper 模型多选（Medium / Large v3 Turbo）
+
+- 可选模型（`models.rs::WHISPER_MODELS`，均来自 `ggerganov/whisper.cpp`，SHA256/大小取自 HF API）：
+  - `medium`：`ggml-medium-q5_0.bin` 539,212,467 字节（默认，保持原有行为）
+  - `large-v3-turbo`：`ggml-large-v3-turbo-q5_0.bin` 574,041,195 字节，sha256 `394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2`（可选，用户确认只加这一档，不加完整 Large v3）
+- 推理层零改动：`stt.rs` 只接收模型路径，whisper-rs/whisper.cpp 对三个 ggml 通用；`state.rs` 模型缓存按路径失效（切换后首次转写自动重载）
+- 改动：`settings.rs` 新增 `whisper_model`（默认 `medium`，未知值归一化为 medium）+ `settings::whisper_model(app)`；`models.rs` 列表项 id 改为 `whisper:<key>`（`download()` 仍兼容旧 `"whisper"` = medium），`find_whisper` 按所选模型查找，未安装时回退到其他已安装的 Whisper 模型（旧用户只装 medium 不受影响）；`ModelFileInfo` 增加 `active` 字段
+- UI：设置 → 模型与语音 → 模型文件，两个 Whisper 模型并列（Medium 必选默认 / Large v3 Turbo 可选）；已安装非当前项显示「使用」按钮，点击写入 `whisper_model` 并刷新；当前项显示「使用中」；`required` 跟随当前所选模型（缺当前模型时设置齿轮红点 + 自动勾选）
+- 验证：`cargo check --tests` 通过、`node --check` 通过；未做真机下载/切换实测（大模型实际速度待测，尤其 Windows 纯 CPU）

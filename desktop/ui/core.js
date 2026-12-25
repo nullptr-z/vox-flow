@@ -12,6 +12,7 @@ const state = {
     hotkey: DEFAULT_HOTKEY,
     send_hotkey: "",
     language: "zh",
+    whisper_model: "medium",
     zh_correct: true,
     hotword_packs: [],
     custom_hotwords: [],

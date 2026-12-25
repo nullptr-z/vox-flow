@@ -19,6 +19,9 @@ pub struct Settings {
     pub send_hotkey: String,
     /// Recognition / TTS language: "zh" (default) or "en".
     pub language: String,
+    /// Selected Whisper ggml model key: "medium" (default), "large-v3-turbo"
+    /// or "large-v3" (see `models::WHISPER_MODELS`).
+    pub whisper_model: String,
     /// Conservative Chinese homophone typo correction after Whisper transcription.
     pub zh_correct: bool,
     /// Enabled hotword scenario pack ids (see `hotwords::PACKS`). Empty = off.
@@ -71,6 +74,7 @@ impl Default for Settings {
             input_device: String::new(),
             send_hotkey: String::new(),
             language: "zh".to_string(),
+            whisper_model: "medium".to_string(),
             zh_correct: true,
             hotword_packs: Vec::new(),
             custom_hotwords: Vec::new(),
@@ -105,6 +109,9 @@ impl Settings {
         self.send_hotkey = self.send_hotkey.trim().to_string();
         if self.language != "en" {
             self.language = "zh".to_string();
+        }
+        if crate::models::whisper_spec(&self.whisper_model).is_none() {
+            self.whisper_model = "medium".to_string();
         }
         self.voice = self.voice.trim().to_string();
         if self.mode != "continuous" {
@@ -209,6 +216,17 @@ pub fn clone_engine(app: &AppHandle) -> String {
         }
     }
     load(app).clone_engine
+}
+
+/// Currently selected Whisper model key ("medium", "large-v3-turbo", "large-v3").
+pub fn whisper_model(app: &AppHandle) -> String {
+    use crate::state::AppState;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(s) = state.settings.lock() {
+            return s.whisper_model.clone();
+        }
+    }
+    load(app).whisper_model
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {

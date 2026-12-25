@@ -14,14 +14,43 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
 
-pub const WHISPER_FILE: &str = "ggml-medium-q5_0.bin";
+pub struct WhisperModelSpec {
+    pub key: &'static str,
+    pub file: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
 
-const WHISPER_SIZE: u64 = 539_212_467;
-const WHISPER_SHA256: &str = "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f";
-const WHISPER_URLS: &[&str] = &[
-    "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin",
-    "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin",
+/// Selectable Whisper ggml models. All use the same whisper.cpp loader, so
+/// switching models needs no inference-code changes.
+pub const WHISPER_MODELS: &[WhisperModelSpec] = &[
+    WhisperModelSpec {
+        key: "medium",
+        file: "ggml-medium-q5_0.bin",
+        label: "Whisper 语音识别 · Medium（默认，均衡）",
+        note: "ggml-medium-q5_0 · 约 514MB · 速度与精度均衡，纯 CPU 也可用",
+        size: 539_212_467,
+        sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+    },
+    WhisperModelSpec {
+        key: "large-v3-turbo",
+        file: "ggml-large-v3-turbo-q5_0.bin",
+        label: "Whisper 语音识别 · Large v3 Turbo（可选，更准）",
+        note: "ggml-large-v3-turbo-q5_0 · 约 547MB · 识别更准，速度与 Medium 接近，可随时切换",
+        size: 574_041_195,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    },
 ];
+
+pub fn whisper_spec(key: &str) -> Option<&'static WhisperModelSpec> {
+    WHISPER_MODELS.iter().find(|m| m.key == key)
+}
+
+pub fn whisper_download_id(key: &str) -> String {
+    format!("whisper:{key}")
+}
 
 const ZIPVOICE_ARCHIVE_TOP: &str = "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia";
 const ZIPVOICE_ARCHIVE_SIZE: u64 = 109_162_785;
@@ -75,6 +104,8 @@ pub struct ModelFileInfo {
     pub group: String,
     pub required: bool,
     pub installed: bool,
+    /// Currently selected model (only meaningful for the Whisper entries).
+    pub active: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -125,6 +156,30 @@ fn app_models_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("models"))
 }
 
+fn find_whisper_file(app: &AppHandle, file: &str) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("whisper-cpp").join(file));
+        candidates.push(dir.join(file));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join(file));
+        candidates.push(dir.join(file));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join(file));
+            candidates.push(dir.join(file));
+        }
+    }
+    let root = crate::state::repo_root();
+    candidates.push(root.join("models").join("whisper-cpp").join(file));
+    candidates.push(root.join("models").join(file));
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Locate the selected Whisper model, falling back to any other installed
+/// variant so an upgraded app with only the old Medium model keeps working.
 pub fn find_whisper(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("VOX_FLOW_WHISPER_MODEL") {
         let p = PathBuf::from(p);
@@ -132,25 +187,16 @@ pub fn find_whisper(app: &AppHandle) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = app_models_dir(app) {
-        candidates.push(dir.join("whisper-cpp").join(WHISPER_FILE));
-        candidates.push(dir.join(WHISPER_FILE));
-    }
-    if let Ok(dir) = app.path().resource_dir() {
-        candidates.push(dir.join("models").join(WHISPER_FILE));
-        candidates.push(dir.join(WHISPER_FILE));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("models").join(WHISPER_FILE));
-            candidates.push(dir.join(WHISPER_FILE));
+    let selected = crate::settings::whisper_model(app);
+    if let Some(spec) = whisper_spec(&selected) {
+        if let Some(path) = find_whisper_file(app, spec.file) {
+            return Some(path);
         }
     }
-    let root = crate::state::repo_root();
-    candidates.push(root.join("models").join("whisper-cpp").join(WHISPER_FILE));
-    candidates.push(root.join("models").join(WHISPER_FILE));
-    candidates.into_iter().find(|p| p.is_file())
+    WHISPER_MODELS
+        .iter()
+        .filter(|spec| spec.key != selected)
+        .find_map(|spec| find_whisper_file(app, spec.file))
 }
 
 /// Locate a downloaded hotword lexicon file (e.g. `wow.txt`) under
@@ -240,15 +286,20 @@ pub fn find_qwen3tts(app: &AppHandle) -> Option<PathBuf> {
 pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
     let engine = crate::settings::clone_engine(app);
     let qwen_selected = engine != "zipvoice";
-    let mut out = vec![
-        ModelFileInfo {
-            id: "whisper".to_string(),
-            label: "Whisper 语音识别模型".to_string(),
-            note: "ggml-medium-q5_0 · 约 514MB · 语音转写必需".to_string(),
+    let selected_whisper = crate::settings::whisper_model(app);
+    let mut out = Vec::new();
+    for spec in WHISPER_MODELS {
+        out.push(ModelFileInfo {
+            id: whisper_download_id(spec.key),
+            label: spec.label.to_string(),
+            note: spec.note.to_string(),
             group: "语音转写".to_string(),
-            required: true,
-            installed: find_whisper(app).is_some(),
-        },
+            required: spec.key == selected_whisper,
+            installed: find_whisper_file(app, spec.file).is_some(),
+            active: spec.key == selected_whisper,
+        });
+    }
+    out.extend([
         ModelFileInfo {
             id: "qwen3tts".to_string(),
             label: "Qwen3-TTS 零样本克隆模型（高音质）".to_string(),
@@ -257,6 +308,7 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             group: "音色克隆".to_string(),
             required: qwen_selected,
             installed: find_qwen3tts(app).is_some(),
+            active: false,
         },
         ModelFileInfo {
             id: "zipvoice".to_string(),
@@ -266,8 +318,9 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             group: "音色克隆".to_string(),
             required: !qwen_selected,
             installed: find_zipvoice(app).is_some(),
+            active: false,
         },
-    ];
+    ]);
     for p in crate::hotwords::PACKS {
         out.push(ModelFileInfo {
             id: format!("hotword:{}", p.id),
@@ -276,6 +329,7 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             group: "热词组".to_string(),
             required: false,
             installed: find_hotword(app, p.file_name).is_some(),
+            active: false,
         });
     }
     for p in crate::piper::list_presets(app) {
@@ -286,6 +340,7 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             group: "可选合成语音".to_string(),
             required: false,
             installed: p.installed,
+            active: false,
         });
     }
     out
@@ -485,29 +540,39 @@ fn verify_file(path: &Path, expected_size: u64, expected_sha: &str, label: &str)
     Ok(())
 }
 
-fn download_whisper(app: &AppHandle) -> Result<(), String> {
+fn download_whisper(app: &AppHandle, spec: &WhisperModelSpec) -> Result<(), String> {
     let dir = models_dir(app)?.join("whisper-cpp");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
-    let dest = dir.join(WHISPER_FILE);
-    let tmp = dir.join(format!("{WHISPER_FILE}.part"));
-    emit_progress(app, "whisper", "start", 0, "正在准备下载 Whisper 模型（约 514MB）…");
-    let urls: Vec<String> = WHISPER_URLS.iter().map(|u| u.to_string()).collect();
-    download_from_mirrors(
+    let id = whisper_download_id(spec.key);
+    let dest = dir.join(spec.file);
+    let tmp = dir.join(format!("{}.part", spec.file));
+    let size_mb = spec.size / (1024 * 1024);
+    emit_progress(
         app,
-        "whisper",
-        &urls,
-        &tmp,
+        &id,
+        "start",
         0,
-        WHISPER_SIZE,
-        &WHISPER_FILE,
-    )?;
-    emit_progress(app, "whisper", "progress", 99, "正在校验模型文件…");
-    verify_file(&tmp, WHISPER_SIZE, WHISPER_SHA256, "Whisper 模型")?;
+        &format!("正在准备下载 {}（约 {size_mb}MB）…", spec.label),
+    );
+    let urls: Vec<String> = [
+        format!(
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}",
+            spec.file
+        ),
+        format!(
+            "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/{}",
+            spec.file
+        ),
+    ]
+    .to_vec();
+    download_from_mirrors(app, &id, &urls, &tmp, 0, spec.size, spec.file)?;
+    emit_progress(app, &id, "progress", 99, "正在校验模型文件…");
+    verify_file(&tmp, spec.size, spec.sha256, spec.label)?;
     if dest.exists() {
         let _ = std::fs::remove_file(&dest);
     }
     std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
-    emit_progress(app, "whisper", "done", 100, "Whisper 模型已安装");
+    emit_progress(app, &id, "done", 100, "Whisper 模型已安装");
     Ok(())
 }
 
@@ -808,7 +873,11 @@ fn download_hotword(app: &AppHandle, pack: &crate::hotwords::HotwordPack) -> Res
 /// Download one model by id. Emits `model-download` progress events.
 pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     if id == "whisper" {
-        return download_whisper(app);
+        return download_whisper(app, &WHISPER_MODELS[0]);
+    }
+    if let Some(key) = id.strip_prefix("whisper:") {
+        let spec = whisper_spec(key).ok_or_else(|| format!("未知模型: {id}"))?;
+        return download_whisper(app, spec);
     }
     if id == "qwen3tts" {
         return download_qwen3tts(app);

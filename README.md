@@ -13,7 +13,7 @@
 - **持续监听**：开启后麦克风常开，自动检测说话停顿并分段转写（按快捷键开始 / 停止）
 - **悬浮窗**：桌面置顶状态条，实时显示 `录音中 / 转写中 / 播放中`（空闲时不显示文字；朗读时加宽并滚动显示正在朗读的文字），点击状态条开始 / 停止录音，拖动可移动，点击右侧箭头打开主窗口
 - **输出到麦克风设备**：转写完成自动合成语音并输出到所选输出设备（如虚拟麦克风 BlackHole / VB-Cable），可用于通话中变声输出；可随时关闭
-- **录音转写**：whisper.cpp medium（q5_0 量化，约 514MB），中文强制简体、中英混合保留英文
+- **录音转写**：whisper.cpp，默认 medium（q5_0 量化，约 514MB），也可在「设置 → 模型与语音 → 模型文件」下载并切换可选的 Large v3 Turbo（约 547MB）；中文强制简体、中英混合保留英文
 - **导入音频**：点击右上角上传图标或直接把音频文件拖进窗口（wav/mp3/m4a/aiff/flac/ogg…）
 - **可编辑文本**：转写结果可手动修改后再朗读
 - **中文纠错与热词**：中文转写后只修正个别同音错别字（如「因该」→「应该」、「什幺」→「什么」），不改写整句，可在设置中关闭；可选开启「魔兽世界」热词场景：首次开启自动下载热词包（约 1.6MB，来自 MIT 许可的 WoW-MS-Lexicon，也可在「模型文件」中按需下载），热词包只用于转写后按拼音约束自动纠正术语（不再注入 `initial_prompt`，避免破坏断句和标点）；自定义热词中少量词条仍会以自然句式写入 `initial_prompt` 引导识别；热词场景为可多选的勾选列表，也支持填写自定义热词（每行一个或逗号分隔，最多 200 个）
@@ -111,7 +111,7 @@ npm run dev        # 或 npx tauri dev
 
 ## 模型与许可
 
-- whisper.cpp：MIT；Whisper 模型权重：MIT；ggml-medium-q5_0 来自 `ggerganov/whisper.cpp`
+- whisper.cpp：MIT；Whisper 模型权重：MIT；`ggml-medium-q5_0` / `ggml-large-v3-turbo-q5_0` 来自 `ggerganov/whisper.cpp`
 - Qwen3-TTS：模型权重 Apache-2.0（`Serveurperso/Qwen3-TTS-GGUF`：`qwen-talker-1.7b-base-Q4_K_M.gguf` + `qwen-tokenizer-12hz-Q8_0.gguf`）；推理库 `ServeurpersoCom/qwentts.cpp` 与 `ggml` fork 为 MIT（固定 commit `f7e9ad5` / `9b044a1d`，见 `desktop/src-tauri/third_party/qwentts`）
 - ZipVoice：Apache-2.0；ONNX 导出（int8，`encoder.int8.onnx` + `decoder.int8.onnx`）来自 `k2-fsa/sherpa-onnx` 的 `sherpa-onnx-zipvoice-distill-int8-zh-en-emilia` 发布包
 - Vocos 声码器 `vocos_24khz.onnx`（MIT）与英文词典 `lexicon-en-us.txt` 来自 `k2-fsa/sherpa-onnx`

@@ -146,10 +146,23 @@ function renderModelFiles() {
     });
     row.insertBefore(check, row.firstChild);
 
+    const isWhisper = (f.id || "").startsWith("whisper:");
+    if (isWhisper && f.installed && !f.active) {
+      row.appendChild(
+        makeRowButton("使用", async () => {
+          const ok = await patchSettings({
+            whisper_model: f.id.slice("whisper:".length),
+          });
+          if (!ok) return;
+          await loadModelFiles();
+          setStatus(`已切换语音识别模型：${f.label}`, "ok");
+        })
+      );
+    }
     if (f.installed) {
       const badge = document.createElement("span");
       badge.className = "model-badge ok";
-      badge.textContent = "已安装";
+      badge.textContent = isWhisper && f.active ? "使用中" : "已安装";
       row.appendChild(badge);
     } else {
       const prog = state.modelProgress[f.id];
