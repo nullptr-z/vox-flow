@@ -35,6 +35,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri -> target
+          # The whisper.cpp build is expensive (ggml-vulkan + all Vulkan shader
+          # kernels via glslc), so keep it cached across runs. The key encodes
+          # the GGML feature flags from the build step below (AVX2 baseline,
+          # Vulkan on) and the patch script contents, so changing either
+          # produces a fresh cache instead of reusing a stale build.
+          key: win-avx2-vulkan-${{ hashFiles('.github/scripts/patch_whisper_shaders.py') }}
 
 
       - name: Install frontend CLI
@@ -51,9 +57,9 @@ jobs:
           python ../../.github/scripts/patch_whisper_shaders.py
           # Drop any cached build-script copy so the patched source is used
           Remove-Item -Recurse -Force "$env:CARGO_TARGET_DIR\release\build\espeak-rs-sys" -ErrorAction SilentlyContinue
-          # Drop cached whisper.cpp CMake build so it is rebuilt with the pinned
-          # AVX2 baseline instead of the runner's native AVX-512.
-          Remove-Item -Recurse -Force "$env:CARGO_TARGET_DIR\release\build\whisper-rs-sys*" -ErrorAction SilentlyContinue
+          # whisper-rs-sys is intentionally NOT deleted: its CMake build (with
+          # the pinned AVX2 baseline and Vulkan shaders) is cached under the
+          # rust-cache key above. Bump that key to force a full rebuild.
 
       - name: Locate or install Vulkan SDK
         shell: pwsh

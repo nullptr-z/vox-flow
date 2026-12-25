@@ -206,6 +206,13 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
+                    <span class="setting-label">输出设备</span>
+                    <span class="setting-note">朗读声音要送到哪里。做「输出到麦克风」时选虚拟声卡：macOS 装 BlackHole，Windows 装 VB-Cable；选好后还要打开上面的开关，朗读声才会送过去。只是自己听就保持「系统默认输出」，声音会从电脑扬声器或耳机出来</span>
+                  </div>
+                  <select id="outputDevice" class="mini-select device-select" title="朗读声音要送去的设备（虚拟声卡）"></select>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
                     <span class="setting-label">输出到麦克风</span>
                     <span class="setting-note">会把转换的语音发送到麦克风输入设备；在微信、会议软件里把麦克风选成同一个这个麦克风，可以直接发送语音</span>
                   </div>
@@ -213,13 +220,6 @@
                     <input type="checkbox" id="outputToMic" />
                     <span class="slider"></span>
                   </label>
-                </div>
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">输出设备</span>
-                    <span class="setting-note">朗读声音要送到哪里。做「输出到麦克风」时选虚拟声卡：macOS 装 BlackHole，Windows 装 VB-Cable；选好后还要打开上面的开关，朗读声才会送过去。只是自己听就保持「系统默认输出」，声音会从电脑扬声器或耳机出来</span>
-                  </div>
-                  <select id="outputDevice" class="mini-select device-select" title="朗读声音要送去的设备（虚拟声卡）"></select>
                 </div>
               </section>
             </div>
