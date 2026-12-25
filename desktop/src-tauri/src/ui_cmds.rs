@@ -27,6 +27,24 @@ pub fn toggle_recording(app: AppHandle) {
     let _ = app.emit("toggle-recording", ());
 }
 
+/// Make the floating window a non-activating panel: clicking it must not
+/// activate the app, otherwise macOS raises the main window (switching to the
+/// display / Space where it lives).
+#[cfg(target_os = "macos")]
+pub(crate) fn make_floating_nonactivating(win: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowStyleMask};
+    let Ok(ptr) = win.ns_window() else {
+        return;
+    };
+    if ptr.is_null() {
+        return;
+    }
+    let window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+    let mask = window.styleMask() | NSWindowStyleMask::NonactivatingPanel;
+    window.setStyleMask(mask);
+    let _ = win.set_always_on_top(true);
+}
+
 pub(crate) fn position_floating(app: &AppHandle) {
     let Some(win) = app.get_webview_window("floating") else {
         return;
@@ -35,7 +53,7 @@ pub(crate) fn position_floating(app: &AppHandle) {
         let scale = monitor.scale_factor();
         let size = monitor.size();
         let pos = monitor.position();
-        let w = (200.0 * scale) as i32;
+        let w = (crate::state::FLOATING_WIDTH * scale) as i32;
         let x = pos.x + size.width as i32 - w - (24.0 * scale) as i32;
         let y = pos.y + (72.0 * scale) as i32;
         let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
@@ -146,10 +164,14 @@ pub fn save_settings(
     if let Err(e) = crate::settings::save(&app, &settings) {
         eprintln!("保存设置失败: {e}");
     }
+    let listen_output = settings.listen_output;
     *state
         .settings
         .lock()
         .map_err(|_| "设置状态异常".to_string())? = settings.clone();
+    if listen_output != old.listen_output {
+        let _ = app.emit("listen-mode", listen_output);
+    }
     Ok(settings)
 }
 

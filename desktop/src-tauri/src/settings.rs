@@ -23,11 +23,16 @@ pub struct Settings {
     pub zh_correct: bool,
     /// Enabled hotword scenario pack ids (see `hotwords::PACKS`). Empty = off.
     pub hotword_packs: Vec<String>,
+    /// User-defined hotwords: always fed to Whisper's prompt and, for Han
+    /// terms of 4+ characters, to pinyin-constrained post-correction.
+    pub custom_hotwords: Vec<String>,
     /// Selected output voice: a system voice name, "clone:<id>" or "piper:<id>".
     /// Empty means the default voice for `language`.
     pub voice: String,
     /// "hold" (push-to-talk) or "continuous" (always listening).
     pub mode: String,
+    /// "收听": push-to-talk records system output audio instead of the mic.
+    pub listen_output: bool,
     pub auto_copy: bool,
     pub auto_play: bool,
     /// When enabled, transcription automatically sends the speech to `send_device`.
@@ -67,8 +72,10 @@ impl Default for Settings {
             language: "zh".to_string(),
             zh_correct: true,
             hotword_packs: Vec::new(),
+            custom_hotwords: Vec::new(),
             voice: String::new(),
             mode: "hold".to_string(),
+            listen_output: false,
             auto_copy: true,
             auto_play: false,
             auto_send: false,
@@ -112,6 +119,22 @@ impl Settings {
             }
         }
         self.hotword_packs = packs;
+        let mut custom: Vec<String> = Vec::new();
+        for raw in &self.custom_hotwords {
+            for part in raw.split(|c| matches!(c, '\n' | '\r' | ',' | '，' | '、' | ';' | '；')) {
+                let term: String = part.trim().chars().take(64).collect();
+                if !term.is_empty() && !custom.contains(&term) {
+                    custom.push(term);
+                    if custom.len() >= 200 {
+                        break;
+                    }
+                }
+            }
+            if custom.len() >= 200 {
+                break;
+            }
+        }
+        self.custom_hotwords = custom;
         if self.clone_engine != "zipvoice" {
             self.clone_engine = "qwen3".to_string();
         }

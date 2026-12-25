@@ -62,6 +62,49 @@ function makeRowButton(label, onClick, disabled = false) {
   return btn;
 }
 
+function renderHotwordPacks() {
+  const list = $("hotwordPackList");
+  if (!list) return;
+  const packs = (state.modelFiles || []).filter((f) => (f.id || "").startsWith("hotword:"));
+  list.innerHTML = "";
+  for (const f of packs) {
+    const packId = f.id.slice("hotword:".length);
+    const row = document.createElement("div");
+    row.className = "setting-row";
+    const info = document.createElement("div");
+    info.className = "setting-info";
+    const labelRow = document.createElement("span");
+    labelRow.className = "hotword-pack-label";
+    const dot = document.createElement("span");
+    dot.className = "dot" + (f.installed ? " ok" : "");
+    dot.title = f.installed ? "已下载" : "未下载（开启时自动下载）";
+    const label = document.createElement("span");
+    label.className = "setting-label";
+    label.textContent = f.label;
+    labelRow.appendChild(dot);
+    labelRow.appendChild(label);
+    const note = document.createElement("span");
+    note.className = "setting-note";
+    note.textContent = f.installed ? f.note : `${f.note} · 未下载`;
+    info.appendChild(labelRow);
+    info.appendChild(note);
+    const sw = document.createElement("label");
+    sw.className = "switch";
+    sw.title = `开启${f.label}`;
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.hotwordPack = packId;
+    input.checked = (state.settings.hotword_packs || []).includes(packId);
+    const slider = document.createElement("span");
+    slider.className = "slider";
+    sw.appendChild(input);
+    sw.appendChild(slider);
+    row.appendChild(info);
+    row.appendChild(sw);
+    list.appendChild(row);
+  }
+}
+
 function updateDownloadBtn() {
   const pending = [...state.modelSelected].filter((id) => {
     const f = state.modelFiles.find((x) => x.id === id);
@@ -158,6 +201,7 @@ async function loadModelFiles() {
   }
   updateModelBadge();
   renderModelFiles();
+  renderHotwordPacks();
 }
 
 function onModelProgress(payload) {

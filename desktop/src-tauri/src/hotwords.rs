@@ -159,6 +159,7 @@ pub fn build_initial_prompt(base: &str, terms: &[String]) -> String {
 #[derive(PartialEq, Eq)]
 struct CacheKey {
     ids: Vec<String>,
+    custom: Vec<String>,
     files: Vec<(PathBuf, u64, u64)>,
 }
 
@@ -178,10 +179,11 @@ fn file_stamp(path: &PathBuf) -> Option<(u64, u64)> {
     Some((meta.len(), mtime))
 }
 
-/// Resolve enabled pack ids into prompt terms and a fuzzy glossary. Returns an
-/// empty set if no selected pack has its lexicon downloaded. The parsed
-/// ~50k-term glossary is cached keyed by file path/size/mtime.
-pub fn resolve(app: &AppHandle, ids: &[String]) -> Arc<HotwordSet> {
+/// Resolve enabled pack ids plus user-defined custom words into prompt terms
+/// and a fuzzy glossary. Pack terms only contribute when their lexicon has been
+/// downloaded; custom words always apply. The parsed ~50k-term glossary is
+/// cached keyed by file path/size/mtime and the custom word list.
+pub fn resolve(app: &AppHandle, ids: &[String], custom: &[String]) -> Arc<HotwordSet> {
     let mut active: Vec<PathBuf> = Vec::new();
     let mut files: Vec<(PathBuf, u64, u64)> = Vec::new();
     for id in ids {
@@ -197,6 +199,7 @@ pub fn resolve(app: &AppHandle, ids: &[String]) -> Arc<HotwordSet> {
     }
     let key = CacheKey {
         ids: ids.to_vec(),
+        custom: custom.to_vec(),
         files,
     };
     if let Ok(guard) = CACHE.lock() {
@@ -207,7 +210,7 @@ pub fn resolve(app: &AppHandle, ids: &[String]) -> Arc<HotwordSet> {
         }
     }
 
-    if active.is_empty() {
+    if active.is_empty() && custom.is_empty() {
         let set = Arc::new(HotwordSet::empty());
         if let Ok(mut guard) = CACHE.lock() {
             *guard = Some((key, set.clone()));
@@ -218,6 +221,10 @@ pub fn resolve(app: &AppHandle, ids: &[String]) -> Arc<HotwordSet> {
     let mut prompt_terms: Vec<String> = Vec::new();
     let mut prompt_used = 0usize;
     let mut all_terms: Vec<String> = Vec::new();
+    // Custom words take precedence over pack terms in the prompt budget.
+    for term in custom {
+        push_prompt_term(&mut prompt_terms, &mut prompt_used, term);
+    }
     for path in &active {
         let Ok(text) = std::fs::read_to_string(path) else {
             continue;
@@ -231,6 +238,7 @@ pub fn resolve(app: &AppHandle, ids: &[String]) -> Arc<HotwordSet> {
         }
         all_terms.extend(terms);
     }
+    all_terms.extend(custom.iter().cloned());
     let set = Arc::new(HotwordSet {
         prompt_terms,
         glossary: Glossary::new(all_terms),

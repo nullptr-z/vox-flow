@@ -255,7 +255,9 @@ body {
   transition: border-radius 0.15s;
 }
 
-.record-btn.recording {
+.record-btn.recording,
+.record-btn.recording:hover:not(:disabled),
+.record-btn.recording:active:not(:disabled) {
   border-color: transparent;
   background: linear-gradient(135deg, #e11d48, #be123c);
   color: #fff;
@@ -497,4 +499,73 @@ textarea::placeholder {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* "收听" switch: capture computer playback instead of the microphone */
+.hint {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  justify-content: center;
+  padding: 0 58px;
+}
+
+.listen-toggle {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: pointer;
+  user-select: none;
+}
+
+.listen-toggle[hidden] {
+  display: none;
+}
+
+.listen-toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.listen-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.listen-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c3c7d6;
+  transition: background 0.15s;
+}
+
+.listen-toggle:hover .listen-pill {
+  border-color: var(--muted);
+}
+
+.listen-toggle input:checked + .listen-pill {
+  color: var(--rec);
+  border-color: var(--rec);
+}
+
+.listen-toggle input:checked + .listen-pill .listen-dot {
+  background: var(--rec);
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.listen-toggle input:focus-visible + .listen-pill {
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
 }

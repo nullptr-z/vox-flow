@@ -5101,6 +5101,7 @@ dependencies = [
  "libc",
  "libloading 0.9.1",
  "objc2",
+ "objc2-app-kit",
  "objc2-core-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",

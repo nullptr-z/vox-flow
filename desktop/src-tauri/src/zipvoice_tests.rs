@@ -122,7 +122,7 @@ fn zipvoice_synthesize_local() {
     crate::clone::write_wav(&out_path, &wav, SR).expect("write wav");
     let whisper = project_root().join("models/whisper-cpp/ggml-medium-q5_0.bin");
     if whisper.is_file() {
-        let tr = crate::stt::transcribe_file(&whisper, &out_path, "zh", true, &crate::hotwords::HotwordSet::empty()).expect("transcribe");
+        let tr = crate::stt::transcribe_file(&whisper, &out_path, "zh", true, &crate::hotwords::HotwordSet::empty(), None).expect("transcribe");
         println!("roundtrip: {}", tr.text);
         assert!(tr.text.contains("小米"), "unexpected roundtrip: {}", tr.text);
     }
@@ -158,7 +158,7 @@ fn zipvoice_synthesize_english_local() {
     crate::clone::write_wav(&out_path, &wav, SR).expect("write wav");
     let whisper = project_root().join("models/whisper-cpp/ggml-medium-q5_0.bin");
     if whisper.is_file() {
-        let tr = crate::stt::transcribe_file(&whisper, &out_path, "en", true, &crate::hotwords::HotwordSet::empty()).expect("transcribe");
+        let tr = crate::stt::transcribe_file(&whisper, &out_path, "en", true, &crate::hotwords::HotwordSet::empty(), None).expect("transcribe");
         println!("en roundtrip: {}", tr.text);
         let lower = tr.text.to_lowercase();
         assert!(

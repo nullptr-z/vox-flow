@@ -1,6 +1,8 @@
 //! Local speech-to-text: symphonia decodes audio, whisper-rs (whisper.cpp) transcribes.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use character_converter::traditional_to_simplified;
 use serde::Serialize;
@@ -174,6 +176,7 @@ pub fn transcribe_file(
     language: &str,
     correct_zh: bool,
     hotwords: &crate::hotwords::HotwordSet,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     if !model_path.is_file() {
         return Err(format!("找不到语音模型: {}", model_path.display()));
@@ -190,6 +193,7 @@ pub fn transcribe_file(
         duration,
         correct_zh,
         hotwords,
+        cancel,
     )
 }
 
@@ -227,6 +231,7 @@ pub fn transcribe_samples(
     duration: f64,
     correct_zh: bool,
     hotwords: &crate::hotwords::HotwordSet,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     let ctx = load_context(model_path)?;
     transcribe_with_ctx(
@@ -237,6 +242,7 @@ pub fn transcribe_samples(
         duration,
         correct_zh,
         hotwords,
+        cancel,
     )
 }
 
@@ -253,6 +259,14 @@ fn audio_ctx_for(duration: f64) -> i32 {
     (((needed.clamp(768, 1500) + 31) / 32) * 32).min(1500)
 }
 
+unsafe extern "C" fn abort_on_flag(data: *mut std::ffi::c_void) -> bool {
+    if data.is_null() {
+        return false;
+    }
+    let flag = &*(data as *const AtomicBool);
+    flag.load(Ordering::Relaxed)
+}
+
 /// Transcribe using an already-loaded model context (avoids reloading the model each call).
 pub fn transcribe_with_ctx(
     ctx: &WhisperContext,
@@ -262,6 +276,7 @@ pub fn transcribe_with_ctx(
     duration: f64,
     correct_zh: bool,
     hotwords: &crate::hotwords::HotwordSet,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     silence_whisper_logs();
     let owned;
@@ -305,17 +320,35 @@ pub fn transcribe_with_ctx(
         }
     }
 
+    // Pass a raw pointer to the AtomicBool instead of whisper-rs's
+    // `set_abort_callback_safe`: its trampoline casts the user-data pointer to
+    // the closure type while it actually points to a boxed fat pointer, so the
+    // callback reads garbage and makes whisper abort with GenericError(-6).
+    // `cancel` stays alive for the whole call below.
+    if let Some(flag) = cancel.as_ref() {
+        unsafe {
+            params.set_abort_callback(Some(abort_on_flag));
+            params.set_abort_callback_user_data(Arc::as_ptr(flag) as *mut std::ffi::c_void);
+        }
+    }
+
     crate::diag::log(&format!(
         "transcribe start: lang={language} duration={duration:.2}s samples={} threads={threads}/{logical} audio_ctx={audio_ctx}",
         samples.len()
     ));
     let started = std::time::Instant::now();
-    state
-        .full(params, samples)
-        .map_err(|e| {
-            crate::diag::log(&format!("transcribe failed: {e}"));
-            format!("转写失败: {e}")
-        })?;
+    let full_res = state.full(params, samples);
+    if cancel
+        .as_ref()
+        .map_or(false, |f| f.load(Ordering::Relaxed))
+    {
+        crate::diag::log("transcribe cancelled by user");
+        return Err("已取消转写".to_string());
+    }
+    full_res.map_err(|e| {
+        crate::diag::log(&format!("transcribe failed: {e}"));
+        format!("转写失败: {e}")
+    })?;
     crate::diag::log(&format!(
         "transcribe done: {:.2}s",
         started.elapsed().as_secs_f32()
@@ -407,7 +440,7 @@ mod tests {
                 continue;
             }
             let t0 = Instant::now();
-            let res = transcribe_file(&model, &path, "zh", true, &crate::hotwords::HotwordSet::empty()).expect("transcribe failed");
+            let res = transcribe_file(&model, &path, "zh", true, &crate::hotwords::HotwordSet::empty(), None).expect("transcribe failed");
             println!(
                 "{}: {:.1}s -> [{}] {:?}",
                 name,
@@ -420,4 +453,46 @@ mod tests {
 
 
 
+
+    #[test]
+    fn inactive_cancel_flag_does_not_break_transcription() {
+        let (model, samples_dir) = paths();
+        let path = samples_dir.join("test_mixed.wav");
+        if !model.is_file() || !path.is_file() {
+            eprintln!("skip: model or sample missing");
+            return;
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        let res = transcribe_file(
+            &model,
+            &path,
+            "zh",
+            true,
+            &crate::hotwords::HotwordSet::empty(),
+            Some(flag),
+        )
+        .expect("transcription with an inactive cancel flag should succeed");
+        assert!(!res.text.is_empty());
+    }
+
+    #[test]
+    fn cancel_flag_aborts_transcription() {
+        let (model, samples_dir) = paths();
+        let path = samples_dir.join("test_mixed.wav");
+        if !model.is_file() || !path.is_file() {
+            eprintln!("skip: model or sample missing");
+            return;
+        }
+        let flag = Arc::new(AtomicBool::new(true));
+        let err = transcribe_file(
+            &model,
+            &path,
+            "zh",
+            true,
+            &crate::hotwords::HotwordSet::empty(),
+            Some(flag),
+        )
+        .expect_err("cancelled transcription should fail");
+        assert!(err.contains("已取消转写"), "unexpected error: {err}");
+    }
 }

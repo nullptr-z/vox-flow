@@ -138,6 +138,12 @@ fn main() {
                 .build(app)?;
 
             if let Some(win) = app.get_webview_window("floating") {
+                // Follow the user across macOS Spaces / virtual desktops, without
+                // activating the app (which would switch to the main window's Space).
+                #[cfg(target_os = "macos")]
+                make_floating_nonactivating(&win);
+                let _ = win.set_visible_on_all_workspaces(true);
+                let _ = win.set_focusable(false);
                 if loaded.floating {
                     position_floating(&handle);
                     let _ = win.show();
@@ -167,6 +173,7 @@ fn main() {
             toggle_recording,
             start_recording,
             stop_recording,
+            cancel_transcription,
             start_continuous,
             stop_continuous,
             transcribe,

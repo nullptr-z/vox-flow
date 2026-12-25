@@ -36,8 +36,8 @@ body {
   border-radius: 999px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px 0 12px;
+  gap: 6px;
+  padding: 0 6px 0 10px;
   background: rgba(24, 26, 40, 0.88);
   color: #f4f5fb;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -49,31 +49,37 @@ body {
   position: relative;
 }
 
-.mark {
+.mode-icons {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: 2px;
-  height: 14px;
   flex-shrink: 0;
   pointer-events: none;
 }
 
-.mark i {
-  display: block;
-  width: 2.5px;
-  border-radius: 1px;
-  background: #a5abc8;
-  transition: height 0.2s, background 0.2s;
+.mode-icon {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: #a5abc8;
+  opacity: 0.42;
+  transition: opacity 0.2s, color 0.2s, background 0.2s, box-shadow 0.2s;
 }
 
-.mark i:nth-child(1) { height: 5px; }
-.mark i:nth-child(2) { height: 11px; }
-.mark i:nth-child(3) { height: 7px; }
+.mode-icon.active {
+  opacity: 1;
+  color: #c7d2fe;
+  background: rgba(129, 140, 248, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(165, 180, 252, 0.32);
+}
 
 .text-wrap {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
   pointer-events: none;
@@ -86,33 +92,81 @@ body {
   white-space: nowrap;
 }
 
-.wave {
+.label[hidden] {
   display: none;
+}
+
+/* Scrolling text shown while reading aloud */
+.marquee {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
   align-items: center;
-  gap: 2px;
-  height: 14px;
+  pointer-events: none;
 }
 
-.wave i {
-  display: block;
-  width: 2.5px;
-  height: 4px;
-  border-radius: 2px;
-  background: #fff;
-  animation: bounce 0.9s ease-in-out infinite;
+.marquee[hidden] {
+  display: none;
 }
 
-.wave i:nth-child(2) { animation-delay: 0.12s; }
-.wave i:nth-child(3) { animation-delay: 0.24s; }
-.wave i:nth-child(4) { animation-delay: 0.36s; }
+.marquee.scrolling {
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
+}
 
-@keyframes bounce {
-  0%, 100% { height: 4px; opacity: 0.65; }
-  50% { height: 13px; opacity: 1; }
+.marquee-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.marquee.fit .marquee-track {
+  min-width: 100%;
+  justify-content: center;
+}
+
+.marquee-text {
+  display: inline-block;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.marquee-clone {
+  display: none;
+}
+
+.marquee.scrolling .marquee-clone {
+  display: inline-block;
+  margin-left: 36px;
+}
+
+@keyframes marquee-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-1 * var(--marquee-distance, 0px)));
+  }
 }
 
 .timer {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
@@ -121,8 +175,8 @@ body {
 }
 
 .open-btn {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   border: none;
   background: rgba(255, 255, 255, 0.12);
@@ -148,17 +202,26 @@ body {
   animation: ring 1.4s ease-out infinite;
 }
 
-.pill[data-state="recording"] .mark i {
-  background: #fff;
-  animation: bounce 0.9s ease-in-out infinite;
+.pill[data-state="recording"] .mode-icon,
+.pill[data-state="transcribing"] .mode-icon,
+.pill[data-state="speaking"] .mode-icon {
+  color: #fff;
 }
 
-.pill[data-state="recording"] .mark i:nth-child(1) { animation-delay: 0.1s; }
-.pill[data-state="recording"] .mark i:nth-child(2) { animation-delay: 0.25s; }
-.pill[data-state="recording"] .mark i:nth-child(3) { animation-delay: 0.15s; }
+.pill[data-state="recording"] .mode-icon.active,
+.pill[data-state="transcribing"] .mode-icon.active,
+.pill[data-state="speaking"] .mode-icon.active {
+  background: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+}
 
-.pill[data-state="recording"] .wave {
-  display: flex;
+.pill[data-state="recording"] .mode-icon.active svg {
+  animation: mode-pulse 0.9s ease-in-out infinite;
+}
+
+@keyframes mode-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.14); }
 }
 
 @keyframes ring {
@@ -173,17 +236,8 @@ body {
   border-color: rgba(255, 255, 255, 0.22);
 }
 
-.pill[data-state="transcribing"] .mark i {
-  background: #fff;
-  animation: bounce 0.6s ease-in-out infinite;
-}
-
 /* Speaking: green */
 .pill[data-state="speaking"] {
   background: linear-gradient(135deg, #059669, #047857);
   border-color: rgba(255, 255, 255, 0.22);
-}
-
-.pill[data-state="speaking"] .mark i {
-  background: #fff;
 }

@@ -794,3 +794,78 @@ kbd.capturing {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
 }
+
+/* Custom hotwords */
+.hotword-custom {
+  padding: 15px 0 2px;
+  border-top: 1px solid var(--line);
+}
+
+.hotword-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 72px;
+  margin-top: 8px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+/* Hotword scenario list: boxed, compact rows */
+#hotwordPackList {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7f8fc;
+  padding: 0 12px;
+  margin: 4px 0 12px;
+  max-height: 184px;
+  overflow-y: auto;
+}
+
+#hotwordPackList:empty {
+  display: none;
+}
+
+#hotwordPackList .setting-row {
+  padding: 9px 0;
+  gap: 12px;
+}
+
+#hotwordPackList .setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+
+#hotwordPackList .setting-row:last-child {
+  padding-bottom: 9px;
+}
+
+#hotwordPackList .setting-info {
+  gap: 1px;
+}
+
+#hotwordPackList .setting-label {
+  font-size: 12.5px;
+}
+
+.hotword-pack-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hotword-pack-label .dot {
+  margin-left: 0;
+}
+
+#hotwordPackList .setting-note {
+  font-size: 11px;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#hotwordPackList .switch {
+  transform: scale(0.9);
+  transform-origin: right center;
+}

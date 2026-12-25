@@ -8,9 +8,15 @@ const currentWindow =
 const pill = document.getElementById("pill");
 const label = document.getElementById("label");
 const timer = document.getElementById("timer");
+const micIcon = document.getElementById("micIcon");
+const headphoneIcon = document.getElementById("headphoneIcon");
+const marquee = document.getElementById("marquee");
+const marqueeTrack = document.getElementById("marqueeTrack");
+const marqueeText = document.getElementById("marqueeText");
+const marqueeClone = document.getElementById("marqueeClone");
 
 const LABELS = {
-  idle: "静默",
+  idle: "",
   recording: "录音中",
   transcribing: "转写中",
   speaking: "播放中",
@@ -18,6 +24,7 @@ const LABELS = {
 
 let timerHandle = null;
 let timerStart = 0;
+let currentMarqueeText = "";
 
 function startTimer() {
   if (timerHandle) return;
@@ -37,12 +44,72 @@ function stopTimer() {
   timer.textContent = "";
 }
 
-function applyState(value) {
-  const st = LABELS[value] ? value : "idle";
+function applyListenMode(enabled) {
+  const on = Boolean(enabled);
+  pill.classList.toggle("listen-mode", on);
+  if (micIcon) micIcon.classList.toggle("active", !on);
+  if (headphoneIcon) headphoneIcon.classList.toggle("active", on);
+}
+
+function layoutMarquee() {
+  const text = currentMarqueeText;
+  if (!text || marquee.hidden) return;
+  marqueeTrack.style.animation = "none";
+  marqueeTrack.style.removeProperty("--marquee-distance");
+  marquee.classList.remove("scrolling", "fit");
+  void marqueeTrack.offsetWidth;
+
+  const viewport = marquee.clientWidth;
+  const content = marqueeText.getBoundingClientRect().width;
+  if (content > viewport + 1) {
+    const gap = 36;
+    const distance = content + gap;
+    const duration = Math.max(3, distance / 52);
+    marqueeTrack.style.setProperty("--marquee-distance", `${distance}px`);
+    marquee.classList.add("scrolling");
+    marqueeTrack.style.animation = `marquee-scroll ${duration}s linear infinite`;
+  } else {
+    marquee.classList.add("fit");
+  }
+}
+
+function showMarquee(text) {
+  if (currentMarqueeText !== text) {
+    currentMarqueeText = text;
+    marqueeText.textContent = text;
+    marqueeClone.textContent = text;
+  }
+  marquee.hidden = false;
+  layoutMarquee();
+}
+
+function hideMarquee() {
+  currentMarqueeText = "";
+  marquee.hidden = true;
+  marquee.classList.remove("scrolling", "fit");
+  marqueeTrack.style.animation = "none";
+  marqueeTrack.style.removeProperty("--marquee-distance");
+  marqueeText.textContent = "";
+  marqueeClone.textContent = "";
+}
+
+function applyState(value, text) {
+  const st = LABELS[value] !== undefined ? value : "idle";
   pill.dataset.state = st;
-  label.textContent = LABELS[st];
   if (st === "recording") startTimer();
   else stopTimer();
+
+  const shown =
+    st === "speaking" && text ? String(text).replace(/\s+/g, " ").trim() : "";
+  if (shown) {
+    label.hidden = true;
+    label.textContent = "";
+    showMarquee(shown);
+  } else {
+    hideMarquee();
+    label.textContent = LABELS[st];
+    label.hidden = !LABELS[st];
+  }
 }
 
 async function init() {
@@ -81,14 +148,31 @@ async function init() {
   pill.addEventListener("pointercancel", () => {
     drag = null;
   });
+
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      if (!marquee.hidden) layoutMarquee();
+    }).observe(marquee);
+  }
+
   await tauri.event.listen("app-state", (event) => {
-    applyState(event.payload && event.payload.state);
+    const payload = event.payload || {};
+    applyState(payload.state, payload.text);
+  });
+  await tauri.event.listen("listen-mode", (event) => {
+    applyListenMode(event.payload);
   });
   try {
     const current = await invoke("get_status");
     applyState(current);
   } catch (e) {
     applyState("idle");
+  }
+  try {
+    const s = await invoke("get_settings");
+    applyListenMode(s && s.listen_output);
+  } catch (_) {
+    applyListenMode(false);
   }
 }
 

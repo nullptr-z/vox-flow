@@ -522,6 +522,7 @@ fn transcribe_reference(
     let model = find_model(app)?;
     let duration = pcm.len() as f64 / SR as f64;
     let pcm16 = crate::resample::resample_sinc(pcm, SR, 16000);
+    state.transcribe_cancel.store(false, std::sync::atomic::Ordering::Relaxed);
     let tr = transcribe_cached(app, state, &model, &pcm16, 16000, language, duration)?;
     let text = tr.text.trim().to_string();
     if text.is_empty() {

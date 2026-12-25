@@ -58,6 +58,10 @@
           <kbd id="hotkeyHintKbd">Ctrl+Space</kbd>
           <span id="hotkeyHint">按住录音 · 松开转写</span>
           <span id="recTime" class="rec-time"></span>
+          <label id="listenToggle" class="listen-toggle" title="开启后，按住说话会收录电脑正在播放的声音（需要系统音频录制权限，macOS 14.2+ / Windows）">
+            <input type="checkbox" id="listenOutput" />
+            <span class="listen-pill"><span class="listen-dot"></span><span>收听</span></span>
+          </label>
         </div>
       </section>
 
@@ -198,15 +202,14 @@
                     <span class="slider"></span>
                   </label>
                 </div>
-                <div class="setting-row">
+                <div class="modal-subtitle">热词场景（可多选，首次开启自动下载词库）</div>
+                <div id="hotwordPackList"></div>
+                <div class="hotword-custom">
                   <div class="setting-info">
-                    <span class="setting-label">热词 · 魔兽世界</span>
-                    <span class="setting-note">首次开启自动下载约 1.6MB 热词包（WoW-MS-Lexicon，MIT）。转写前把魔兽术语传给 Whisper 引导识别，转写后再按拼音约束和替换表兜底；只影响术语，不改日常语句</span>
+                    <span class="setting-label">自定义热词</span>
+                    <span class="setting-note">每行一个，也支持用逗号、顿号分隔（最多 200 个）。转写前作为引导词传给 Whisper；4 个汉字及以上的词条还会参与转写后的拼音纠错</span>
                   </div>
-                  <label class="switch" title="开启魔兽世界术语热词">
-                    <input type="checkbox" id="hotwordWow" />
-                    <span class="slider"></span>
-                  </label>
+                  <textarea id="customHotwords" class="mini-input hotword-textarea" rows="3" placeholder="例如：&#10;霜之哀伤&#10;纳斯利亚堡"></textarea>
                 </div>
               </section>
 

@@ -14,9 +14,11 @@ const state = {
     language: "zh",
     zh_correct: true,
     hotword_packs: [],
+    custom_hotwords: [],
     voice: "",
     input_device: "",
     mode: "hold",
+    listen_output: false,
     auto_copy: true,
     auto_play: false,
     auto_send: false,
@@ -71,6 +73,13 @@ function updateCharCount() {
   $("charCount").textContent = `${len} 字`;
   $("synthBtn").disabled = len === 0 || state.synthesizing;
   if ($("sendBtn")) $("sendBtn").disabled = len === 0 || state.synthesizing;
+}
+
+function parseCustomHotwords(raw) {
+  return String(raw || "")
+    .split(/[\n\r,，、;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 function updateOutputInfo() {
@@ -142,8 +151,11 @@ function renderSettings() {
   $("language").value = s.language === "en" ? "en" : "zh";
   $("autoCopy").checked = s.auto_copy;
   if ($("zhCorrect")) $("zhCorrect").checked = s.zh_correct !== false;
-  if ($("hotwordWow")) {
-    $("hotwordWow").checked = (s.hotword_packs || []).includes("wow");
+  document.querySelectorAll("input[data-hotword-pack]").forEach((cb) => {
+    cb.checked = (s.hotword_packs || []).includes(cb.dataset.hotwordPack);
+  });
+  if ($("customHotwords") && document.activeElement !== $("customHotwords")) {
+    $("customHotwords").value = (s.custom_hotwords || []).join("\n");
   }
   $("autoPlay").checked = s.auto_play;
   if ($("autoSend")) $("autoSend").checked = s.auto_send;
@@ -196,7 +208,13 @@ function renderSettings() {
     $("sendHotkey").classList.toggle("unset", !prettySend);
   }
   $("hotkeyHint").textContent =
-    s.mode === "continuous" ? "开始 / 停止监听" : "按住录音 · 松开转写";
+    s.mode === "continuous"
+      ? "开始 / 停止监听"
+      : s.listen_output
+      ? "按住收听电脑声音 · 松开转写"
+      : "按住录音 · 松开转写";
+  if ($("listenOutput")) $("listenOutput").checked = Boolean(s.listen_output);
+  if ($("listenToggle")) $("listenToggle").hidden = s.mode === "continuous";
   renderRecordButton();
 }
 
@@ -205,13 +223,17 @@ function renderRecordButton() {
   const label = $("recordLabel");
   const continuous = state.settings.mode === "continuous";
   btn.classList.toggle("recording", continuous ? state.listening : state.recording);
-  btn.disabled = state.busy;
+  btn.disabled = false;
   if (state.busy) {
-    label.textContent = "转写中…";
+    label.textContent = "转写中… 点击取消";
   } else if (continuous) {
     label.textContent = state.listening ? "停止监听" : "开始监听";
   } else {
-    label.textContent = state.recording ? "松开转写" : "按住说话";
+    label.textContent = state.recording
+      ? "松开转写"
+      : state.settings.listen_output
+      ? "按住收听"
+      : "按住说话";
   }
 }
 

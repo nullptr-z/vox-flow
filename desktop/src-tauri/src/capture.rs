@@ -33,12 +33,6 @@ pub fn start() -> Result<Capture, String> {
     platform::start()
 }
 
-/// Open the OS privacy settings page for system-audio capture permission.
-/// Returns whether the settings page was opened.
-pub fn open_permission_settings() -> bool {
-    platform::open_permission_settings()
-}
-
 /// Whether this process runs from a bundled `.app` (as opposed to a bare dev binary).
 pub fn is_bundled_app() -> bool {
     std::env::current_exe()
@@ -56,10 +50,6 @@ mod platform {
 
     pub fn start() -> Result<Capture, String> {
         Err("当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ / Windows 支持）".to_string())
-    }
-
-    pub fn open_permission_settings() -> bool {
-        false
     }
 }
 
@@ -129,32 +119,6 @@ mod platform {
 
     pub fn available() -> bool {
         load_tap_api().is_some()
-    }
-
-    fn macos_major_version() -> u32 {
-        std::process::Command::new("sw_vers")
-            .arg("-productVersion")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| s.trim().split('.').next()?.parse().ok())
-            .unwrap_or(14)
-    }
-
-    pub fn open_permission_settings() -> bool {
-        // macOS 15+ merges system-audio recording into the Screen & System
-        // Audio Recording pane; macOS 14.2–14.x has a dedicated audio pane.
-        let pane = if macos_major_version() >= 15 {
-            "Privacy_ScreenCapture"
-        } else {
-            "Privacy_AudioCapture"
-        };
-        let url = format!("x-apple.systempreferences:com.apple.preference.security?{pane}");
-        std::process::Command::new("open")
-            .arg(&url)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
     }
 
     struct CaptureShared {
@@ -505,11 +469,6 @@ mod platform {
 
     pub fn available() -> bool {
         true
-    }
-
-    pub fn open_permission_settings() -> bool {
-        // Windows loopback capture does not require a privacy permission.
-        false
     }
 
     #[derive(Clone, Copy)]

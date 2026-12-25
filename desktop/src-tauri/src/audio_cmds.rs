@@ -12,8 +12,9 @@ use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::settings::Settings;
 use crate::state::{
-    emit_status, find_model, output_dir, settle_status, transcribe_cached,
-    with_piper_engine, with_zipvoice_engine, AppState, ContinuousSession, Synthesis,
+    emit_status, emit_status_with_text, find_model, output_dir, settle_status, transcribe_cached,
+    with_piper_engine, with_zipvoice_engine, ActiveRecording, AppState, ContinuousSession,
+    Synthesis,
 };
 use crate::stt::Transcription;
 
@@ -36,12 +37,22 @@ pub fn start_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         return Err("请先停止持续监听".to_string());
     }
     stop_player(&state);
-    let input_device = state
+    let (input_device, listen_output) = state
         .settings
         .lock()
-        .map(|s| s.input_device.clone())
+        .map(|s| (s.input_device.clone(), s.listen_output))
         .unwrap_or_default();
-    let recording = crate::recorder::start(Some(input_device.as_str()))?;
+    state.transcribe_cancel.store(false, Ordering::Relaxed);
+    let recording = if listen_output {
+        if !crate::capture::available() {
+            return Err(
+                "当前系统暂不支持收录电脑播放的声音（仅 macOS 14.2+ / Windows 支持）".to_string(),
+            );
+        }
+        ActiveRecording::Output(crate::capture::start()?)
+    } else {
+        ActiveRecording::Mic(crate::recorder::start(Some(input_device.as_str()))?)
+    };
     *guard = Some(recording);
     drop(guard);
     emit_status(&app, &state, "recording");
@@ -63,9 +74,29 @@ pub fn stop_recording(
         guard.take()
     };
     let recording = recording.ok_or("当前没有在录音")?;
+    let is_output = recording.is_output();
     emit_status(&app, &state, "transcribing");
     let result = (|| -> Result<Transcription, String> {
         let (samples, rate) = recording.stop()?;
+        let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
+        if is_output && peak < 1e-4 {
+            crate::diag::log(&format!(
+                "listen capture silent: samples={} rate={rate} peak={peak:.5}",
+                samples.len()
+            ));
+            #[cfg(target_os = "macos")]
+            {
+                return Err(if crate::capture::is_bundled_app() {
+                    "没有收录到电脑声音：请确认电脑正在播放声音；若首次使用，请在「系统设置 → 隐私与安全性 → 录屏与系统声音」中允许 Vox Flow".to_string()
+                } else {
+                    "没有收录到电脑声音：请确认电脑正在播放声音；开发模式下权限归属终端/编辑器，请在「系统设置 → 隐私与安全性 → 录屏与系统声音」中允许终端/编辑器".to_string()
+                });
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                return Err("没有收录到电脑声音：请先让电脑播放声音后重试".to_string());
+            }
+        }
         if samples.is_empty() {
             return Err("没有录到声音".to_string());
         }
@@ -78,6 +109,12 @@ pub fn stop_recording(
     })();
     settle_status(&app, "transcribing");
     result
+}
+
+/// Cancel an in-flight transcription (Whisper's abort callback polls the flag).
+#[tauri::command]
+pub fn cancel_transcription(state: State<'_, AppState>) {
+    state.transcribe_cancel.store(true, Ordering::Relaxed);
 }
 
 /// Start continuous listening: VAD splits speech into chunks, transcribed in the background.
@@ -119,6 +156,7 @@ pub fn start_continuous(
             }
             let duration = samples.len() as f64 / rate as f64;
             let st = app_worker.state::<AppState>();
+            st.transcribe_cancel.store(false, Ordering::Relaxed);
             if !st.speech_active.load(Ordering::Relaxed) {
                 emit_status(&app_worker, &st, "transcribing");
             }
@@ -215,18 +253,20 @@ pub fn transcribe(
     language: String,
 ) -> Result<Transcription, String> {
     let model = find_model(&app)?;
-    let (correct_zh, hotword_packs) = state
+    let (correct_zh, hotword_packs, custom_hotwords) = state
         .settings
         .lock()
-        .map(|s| (s.zh_correct, s.hotword_packs.clone()))
-        .unwrap_or((true, Vec::new()));
-    let hotwords = crate::hotwords::resolve(&app, &hotword_packs);
+        .map(|s| (s.zh_correct, s.hotword_packs.clone(), s.custom_hotwords.clone()))
+        .unwrap_or((true, Vec::new(), Vec::new()));
+    let hotwords = crate::hotwords::resolve(&app, &hotword_packs, &custom_hotwords);
+    state.transcribe_cancel.store(false, Ordering::Relaxed);
     crate::stt::transcribe_file(
         &model,
         Path::new(&audio_path),
         &language,
         correct_zh,
         &hotwords,
+        Some(state.transcribe_cancel.clone()),
     )
 }
 
@@ -301,7 +341,7 @@ pub fn synthesize(
             .cloned()
     });
     if let Some(existing) = cached {
-        play_audio_inner(&app, &state, &existing, force_mic)?;
+        play_audio_inner(&app, &state, &existing, force_mic, Some(&text))?;
         return Ok(Synthesis {
             output_path: existing,
         });
@@ -343,6 +383,7 @@ pub fn synthesize(
                 &state,
                 crate::zipvoice::SR,
                 force_mic,
+                Some(&text),
                 |push, _stopped| {
                     with_zipvoice_engine(&app, &state, |engine| {
                         engine.synthesize_stream(
@@ -383,6 +424,7 @@ pub fn synthesize(
                 &state,
                 crate::qwen3tts::SR,
                 force_mic,
+                Some(&text),
                 |push, stopped| {
                     crate::state::with_qwen3_engine(&app, &state, |engine| {
                         engine.synthesize_stream(
@@ -419,7 +461,7 @@ pub fn synthesize(
         cache.insert(cache_key, out_str.clone());
     }
     if !streamed {
-        play_audio_inner(&app, &state, &out_str, force_mic)?;
+        play_audio_inner(&app, &state, &out_str, force_mic, Some(&text))?;
     }
     Ok(Synthesis {
         output_path: out_str,
@@ -454,6 +496,7 @@ fn run_stream(
     state: &AppState,
     src_rate: u32,
     force_mic: bool,
+    text: Option<&str>,
     produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool, &Arc<AtomicBool>) -> Result<bool, String>,
 ) -> Result<(Vec<f32>, bool), String> {
     let device = playback_device(state, force_mic)?;
@@ -466,7 +509,7 @@ fn run_stream(
     if let Ok(mut guard) = state.player.lock() {
         *guard = Some(player);
     }
-    emit_status(app, state, "speaking");
+    emit_status_with_text(app, state, "speaking", text);
     let _ = app.emit("synth-streaming", ());
 
     let mut all: Vec<f32> = Vec::new();
@@ -514,6 +557,7 @@ pub(crate) fn play_audio_inner(
     state: &AppState,
     path: &str,
     force_mic: bool,
+    text: Option<&str>,
 ) -> Result<(), String> {
     stop_player(state);
     let device = playback_device(state, force_mic)?;
@@ -524,7 +568,7 @@ pub(crate) fn play_audio_inner(
     if let Ok(mut guard) = state.player.lock() {
         *guard = Some(player);
     }
-    emit_status(app, state, "speaking");
+    emit_status_with_text(app, state, "speaking", text);
     Ok(())
 }
 
@@ -534,7 +578,7 @@ pub fn play_audio(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<(), String> {
-    play_audio_inner(&app, &state, &path, false)
+    play_audio_inner(&app, &state, &path, false, None)
 }
 
 #[tauri::command]

@@ -11,7 +11,6 @@ use tauri_plugin_global_shortcut::Shortcut;
 use whisper_rs::WhisperContext;
 
 use crate::continuous;
-use crate::recorder::Recording;
 use crate::settings::Settings;
 use crate::stt::Transcription;
 
@@ -25,6 +24,24 @@ pub(crate) struct ContinuousSession {
     pub(crate) alive: Arc<AtomicBool>,
 }
 
+pub(crate) enum ActiveRecording {
+    Mic(crate::recorder::Recording),
+    Output(crate::capture::Capture),
+}
+
+impl ActiveRecording {
+    pub fn is_output(&self) -> bool {
+        matches!(self, Self::Output(_))
+    }
+
+    pub fn stop(self) -> Result<(Vec<f32>, u32), String> {
+        match self {
+            Self::Mic(r) => r.stop(),
+            Self::Output(c) => c.stop(),
+        }
+    }
+}
+
 pub(crate) struct ActiveCorpusCapture {
     pub(crate) capture: crate::capture::Capture,
     pub(crate) started: std::time::Instant,
@@ -32,7 +49,7 @@ pub(crate) struct ActiveCorpusCapture {
 
 pub struct AppState {
     pub(crate) player: Mutex<Option<crate::player::Player>>,
-    pub(crate) recording: Mutex<Option<Recording>>,
+    pub(crate) recording: Mutex<Option<ActiveRecording>>,
     pub(crate) continuous: Mutex<Option<ContinuousSession>>,
     pub(crate) corpus_capture: Mutex<Option<ActiveCorpusCapture>>,
     pub(crate) model: Mutex<Option<CachedModel>>,
@@ -47,6 +64,8 @@ pub struct AppState {
     /// Cache from (language, voice, text) to an already synthesized wav path.
     pub(crate) synth_cache: Mutex<HashMap<String, String>>,
     pub(crate) models_downloading: AtomicBool,
+    /// Set by the cancel command; Whisper's abort callback polls this flag.
+    pub(crate) transcribe_cancel: Arc<AtomicBool>,
 }
 
 impl Default for AppState {
@@ -67,6 +86,7 @@ impl Default for AppState {
             send_shortcut: Mutex::new(None),
             synth_cache: Mutex::new(HashMap::new()),
             models_downloading: AtomicBool::new(false),
+            transcribe_cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -79,6 +99,9 @@ pub(crate) struct Synthesis {
 #[derive(Clone, Serialize)]
 pub(crate) struct StatusPayload {
     pub(crate) state: String,
+    /// Text currently being read aloud (only for `speaking`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) text: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -120,15 +143,67 @@ pub(crate) fn output_dir(app: &AppHandle) -> PathBuf {
 
 /// Emit status to all windows (used by the floating pill) and remember it.
 pub(crate) fn emit_status(app: &AppHandle, state: &AppState, status: &str) {
+    emit_status_with_text(app, state, status, None);
+}
+
+/// Like `emit_status`, but also carries the text being read aloud so the
+/// floating pill can scroll it while `speaking`.
+pub(crate) fn emit_status_with_text(
+    app: &AppHandle,
+    state: &AppState,
+    status: &str,
+    text: Option<&str>,
+) {
     if let Ok(mut cur) = state.status.lock() {
         *cur = status.to_string();
     }
+    set_floating_width(
+        app,
+        if status == "speaking" && text.is_some() {
+            FLOATING_SPEAKING_WIDTH
+        } else {
+            FLOATING_WIDTH
+        },
+    );
     let _ = app.emit(
         "app-state",
         StatusPayload {
             state: status.to_string(),
+            text: text.map(|t| t.to_string()),
         },
     );
+}
+
+/// Width of the floating pill at rest.
+pub(crate) const FLOATING_WIDTH: f64 = 176.0;
+/// Width while reading aloud, wide enough to scroll the spoken text.
+const FLOATING_SPEAKING_WIDTH: f64 = 360.0;
+const FLOATING_HEIGHT: f64 = 54.0;
+
+/// Widen / restore the floating pill while keeping its right edge anchored.
+fn set_floating_width(app: &AppHandle, width: f64) {
+    let Some(win) = app.get_webview_window("floating") else {
+        return;
+    };
+    let Ok(scale) = win.scale_factor() else {
+        return;
+    };
+    let Ok(size) = win.inner_size() else {
+        return;
+    };
+    let Ok(pos) = win.outer_position() else {
+        return;
+    };
+    let target_w = (width * scale).round() as u32;
+    if size.width == target_w {
+        return;
+    }
+    let right = pos.x + size.width as i32;
+    let _ = win.set_size(tauri::LogicalSize::new(width, FLOATING_HEIGHT));
+    let _ = win.set_position(tauri::PhysicalPosition::new(
+        right - target_w as i32,
+        pos.y,
+    ));
 }
 
 /// If the current status is `expected`, move to idle (or recording if continuous
@@ -181,12 +256,12 @@ pub(crate) fn transcribe_cached(
             .map(|c| c.ctx.clone())
             .ok_or_else(|| "模型加载失败".to_string())?
     };
-    let (correct_zh, hotword_packs) = state
+    let (correct_zh, hotword_packs, custom_hotwords) = state
         .settings
         .lock()
-        .map(|s| (s.zh_correct, s.hotword_packs.clone()))
-        .unwrap_or((true, Vec::new()));
-    let hotwords = crate::hotwords::resolve(app, &hotword_packs);
+        .map(|s| (s.zh_correct, s.hotword_packs.clone(), s.custom_hotwords.clone()))
+        .unwrap_or((true, Vec::new(), Vec::new()));
+    let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
     crate::stt::transcribe_with_ctx(
         &ctx,
         mono,
@@ -195,6 +270,7 @@ pub(crate) fn transcribe_cached(
         duration,
         correct_zh,
         &hotwords,
+        Some(state.transcribe_cancel.clone()),
     )
 }
 

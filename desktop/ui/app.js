@@ -40,7 +40,12 @@ async function startRecording() {
       state.recording = true;
       startRecTimer();
       setDot("rec");
-      setStatus("正在录音… 松开完成转写", "rec");
+      setStatus(
+        state.settings.listen_output
+          ? "正在收听电脑声音… 松开完成转写"
+          : "正在录音… 松开完成转写",
+        "rec"
+      );
     } catch (e) {
       state.recording = false;
       stopRecTimer();
@@ -69,7 +74,9 @@ async function stopRecording() {
     });
     await handleTranscription(res);
   } catch (e) {
-    setStatus(String(e), "error");
+    const msg = String(e);
+    if (msg.includes("已取消转写")) setStatus("已取消转写");
+    else setStatus(msg, "error");
   } finally {
     state.busy = false;
     renderRecordButton();
@@ -78,12 +85,25 @@ async function stopRecording() {
   }
 }
 
+async function cancelTranscription() {
+  if (!state.busy) return;
+  try {
+    await invoke("cancel_transcription");
+    setStatus("正在取消转写…", "busy");
+  } catch (e) {
+    setStatus(String(e), "error");
+  }
+}
+
 function toggleRecording() {
   if (state.settings.mode === "continuous") {
     toggleContinuous();
     return;
   }
-  if (state.busy) return;
+  if (state.busy) {
+    cancelTranscription();
+    return;
+  }
   if (state.recording) stopRecording();
   else startRecording();
 }
@@ -133,6 +153,10 @@ function onHotkeyDown() {
   if (state.capturingHotkey) return;
   if (state.held) return;
   state.held = true;
+  if (state.busy) {
+    cancelTranscription();
+    return;
+  }
   if (state.settings.mode === "continuous") {
     toggleContinuous();
     return;
@@ -281,7 +305,9 @@ async function transcribePath(path) {
     });
     await handleTranscription(res);
   } catch (e) {
-    setStatus(String(e), "error");
+    const msg = String(e);
+    if (msg.includes("已取消转写")) setStatus("已取消转写");
+    else setStatus(msg, "error");
   } finally {
     state.busy = false;
     renderRecordButton();
@@ -378,6 +404,11 @@ function initRecordButton() {
   const btn = $("recordBtn");
   btn.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    if (state.busy) {
+      e.preventDefault();
+      cancelTranscription();
+      return;
+    }
     if (state.settings.mode === "continuous") return;
     e.preventDefault();
     state.pointerRecording = true;
@@ -494,15 +525,28 @@ async function init() {
       patchSettings({ zh_correct: e.target.checked })
     );
   }
-  if ($("hotwordWow")) {
-    $("hotwordWow").addEventListener("change", async (e) => {
-      const checked = e.target.checked;
+  if ($("listenOutput")) {
+    $("listenOutput").addEventListener("change", (e) => {
+      patchSettings({ listen_output: e.target.checked });
+    });
+  }
+  if ($("hotwordPackList")) {
+    $("hotwordPackList").addEventListener("change", async (e) => {
+      const cb = e.target.closest("input[data-hotword-pack]");
+      if (!cb) return;
+      const packId = cb.dataset.hotwordPack;
+      const checked = cb.checked;
       const packs = new Set(state.settings.hotword_packs || []);
-      if (checked) packs.add("wow");
-      else packs.delete("wow");
+      if (checked) packs.add(packId);
+      else packs.delete(packId);
       const ok = await patchSettings({ hotword_packs: [...packs] });
       if (!ok) return;
-      if (checked) await ensureHotwordPack("wow");
+      if (checked) await ensureHotwordPack(packId);
+    });
+  }
+  if ($("customHotwords")) {
+    $("customHotwords").addEventListener("change", (e) => {
+      patchSettings({ custom_hotwords: parseCustomHotwords(e.target.value) });
     });
   }
   $("autoPlay").addEventListener("change", (e) =>
