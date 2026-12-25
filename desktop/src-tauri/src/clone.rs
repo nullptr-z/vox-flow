@@ -191,45 +191,126 @@ pub fn delete_profile(app: &AppHandle, id: &str) -> Result<(), String> {
     }
 }
 
-/// Load (or lazily extract and cache) the Qwen3-TTS speaker embedding for a
-/// profile in `voices/<id>.spk` (raw little-endian f32 values).
-pub fn qwen3_speaker_embedding(
+/// Cached Qwen3-TTS voice reference for a profile.
+pub struct Qwen3VoiceRef {
+    pub spk_emb: Vec<f32>,
+    /// Reference RVQ codes `[num_codebooks, ref_t]` row-major (empty if never
+    /// extracted).
+    pub codes: Vec<i32>,
+    pub ref_t: i32,
+}
+
+fn read_spk_cache(path: &Path) -> Option<Vec<f32>> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() != crate::qwen3tts::SPK_DIM * 4 {
+        return None;
+    }
+    let vals: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    vals.iter().all(|v| v.is_finite()).then_some(vals)
+}
+
+fn write_spk_cache(path: &Path, spk: &[f32]) {
+    let mut bytes = Vec::with_capacity(spk.len() * 4);
+    for v in spk {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    let _ = std::fs::write(path, bytes);
+}
+
+/// RVQ cache layout: little-endian i32 `num_codebooks`, `ref_t`, then the
+/// codes `[num_codebooks, ref_t]` row-major.
+fn read_rvq_cache(path: &Path) -> Option<(Vec<i32>, i32)> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() < 8 || (bytes.len() - 8) % 4 != 0 {
+        return None;
+    }
+    let ints: Vec<i32> = bytes
+        .chunks_exact(4)
+        .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let num_codebooks = ints[0];
+    let ref_t = ints[1];
+    if num_codebooks <= 0 || ref_t <= 0 {
+        return None;
+    }
+    if ints.len() - 2 != num_codebooks as usize * ref_t as usize {
+        return None;
+    }
+    Some((ints[2..].to_vec(), ref_t))
+}
+
+fn write_rvq_cache(path: &Path, num_codebooks: i32, ref_t: i32, codes: &[i32]) {
+    let mut bytes = Vec::with_capacity((codes.len() + 2) * 4);
+    bytes.extend_from_slice(&num_codebooks.to_le_bytes());
+    bytes.extend_from_slice(&ref_t.to_le_bytes());
+    for &c in codes {
+        bytes.extend_from_slice(&c.to_le_bytes());
+    }
+    let _ = std::fs::write(path, bytes);
+}
+
+/// Load (or lazily extract and cache) the Qwen3-TTS voice reference for a
+/// profile: the speaker embedding in `voices/<id>.spk` and, when `need_codes`
+/// is set, the ICL RVQ codes in `voices/<id>.rvq`.
+pub fn qwen3_voice_ref(
     app: &AppHandle,
     state: &AppState,
     profile: &VoiceProfile,
-) -> Result<Vec<f32>, String> {
+    need_codes: bool,
+) -> Result<Qwen3VoiceRef, String> {
     let id = sanitize_id(&profile.id).ok_or_else(|| "音色 ID 非法".to_string())?;
     let dir = voices_dir(app)?;
     let spk_path = dir.join(format!("{id}.spk"));
-    if let Ok(bytes) = std::fs::read(&spk_path) {
-        if bytes.len() == crate::qwen3tts::SPK_DIM * 4 {
-            let vals: Vec<f32> = bytes
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                .collect();
-            if vals.iter().all(|v| v.is_finite()) {
-                return Ok(vals);
-            }
+    let rvq_path = dir.join(format!("{id}.rvq"));
+
+    let cached_spk = read_spk_cache(&spk_path);
+    let cached_rvq = if need_codes {
+        read_rvq_cache(&rvq_path)
+    } else {
+        None
+    };
+    if let Some(spk_emb) = cached_spk {
+        let (codes, ref_t) = cached_rvq.unwrap_or((Vec::new(), 0));
+        if !need_codes || !codes.is_empty() {
+            return Ok(Qwen3VoiceRef {
+                spk_emb,
+                codes,
+                ref_t,
+            });
         }
     }
+
     let wav_path = dir.join(&profile.reference_audio);
     let pcm = load_reference_clip(&wav_path)?;
-    let emb = crate::state::with_qwen3_engine(app, state, |engine| {
-        engine.extract_voice_ref(&pcm)
+    let vref = crate::state::with_qwen3_engine(app, state, |engine| {
+        engine.extract_voice_ref_full(&pcm)
     })?;
-    if emb.len() != crate::qwen3tts::SPK_DIM {
+    if vref.spk_emb.len() != crate::qwen3tts::SPK_DIM {
         return Err(format!(
             "提取的音色向量维度异常（{}，期望 {}），请检查 Qwen3-TTS 模型版本",
-            emb.len(),
+            vref.spk_emb.len(),
             crate::qwen3tts::SPK_DIM
         ));
     }
-    let mut bytes = Vec::with_capacity(emb.len() * 4);
-    for v in &emb {
-        bytes.extend_from_slice(&v.to_le_bytes());
+    write_spk_cache(&spk_path, &vref.spk_emb);
+    let has_codes = vref.ref_t > 0
+        && vref.num_codebooks > 0
+        && vref.codes.len() == vref.num_codebooks as usize * vref.ref_t as usize;
+    if has_codes {
+        write_rvq_cache(&rvq_path, vref.num_codebooks, vref.ref_t, &vref.codes);
     }
-    let _ = std::fs::write(&spk_path, bytes);
-    Ok(emb)
+    Ok(Qwen3VoiceRef {
+        spk_emb: vref.spk_emb,
+        codes: if need_codes && has_codes {
+            vref.codes
+        } else {
+            Vec::new()
+        },
+        ref_t: if need_codes && has_codes { vref.ref_t } else { 0 },
+    })
 }
 
 /// Strip leading/trailing silence from a 24 kHz clip. Long pauses dilute the

@@ -20,6 +20,10 @@ const state = {
     floating: true,
     proxy_port: "7890",
     clone_engine: "qwen3",
+    qwen3_temperature: 0.9,
+    qwen3_repetition_penalty: 1.05,
+    qwen3_subtalker_temperature: 0.9,
+    qwen3_icl: false,
   },
   recording: false,
   starting: null,
@@ -149,10 +153,24 @@ function renderSettings() {
   const guidance = Number(s.zipvoice_guidance) || 1;
   if ($("zipvoiceGuidance")) $("zipvoiceGuidance").value = guidance.toFixed(2);
   if ($("zipvoiceGuidanceValue")) $("zipvoiceGuidanceValue").textContent = guidance.toFixed(2);
+  const qTemp = Number(s.qwen3_temperature) || 0.9;
+  if ($("qwen3Temperature")) $("qwen3Temperature").value = qTemp.toFixed(2);
+  if ($("qwen3TemperatureValue")) $("qwen3TemperatureValue").textContent = qTemp.toFixed(2);
+  const qRep = Number(s.qwen3_repetition_penalty) || 1.05;
+  if ($("qwen3RepPenalty")) $("qwen3RepPenalty").value = qRep.toFixed(2);
+  if ($("qwen3RepPenaltyValue")) $("qwen3RepPenaltyValue").textContent = qRep.toFixed(2);
+  const qSub = Number(s.qwen3_subtalker_temperature) || 0.9;
+  if ($("qwen3Subtalker")) $("qwen3Subtalker").value = qSub.toFixed(2);
+  if ($("qwen3SubtalkerValue")) $("qwen3SubtalkerValue").textContent = qSub.toFixed(2);
+  if ($("qwen3Icl")) $("qwen3Icl").checked = Boolean(s.qwen3_icl);
+  const engine = s.clone_engine === "zipvoice" ? "zipvoice" : "qwen3";
   document.querySelectorAll(".engine-btn").forEach((b) => {
-    const active = (s.clone_engine || "qwen3") === b.dataset.engine;
+    const active = engine === b.dataset.engine;
     b.classList.toggle("active", active);
     b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll("[data-engine-group]").forEach((el) => {
+    el.hidden = el.dataset.engineGroup !== engine;
   });
 
   const devSel = $("outputDevice");

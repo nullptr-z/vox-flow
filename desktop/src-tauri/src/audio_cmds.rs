@@ -243,27 +243,52 @@ pub fn synthesize(
     }
     let voice = voice.filter(|v| !v.trim().is_empty());
 
-    let (zipvoice_speed, zipvoice_guidance, clone_engine) = state
+    let (
+        zipvoice_speed,
+        zipvoice_guidance,
+        clone_engine,
+        qwen3_sampling,
+        qwen3_icl,
+    ) = state
         .settings
         .lock()
-        .map(|s| (s.zipvoice_speed, s.zipvoice_guidance, s.clone_engine.clone()))
+        .map(|s| {
+            (
+                s.zipvoice_speed,
+                s.zipvoice_guidance,
+                s.clone_engine.clone(),
+                crate::qwen3tts::Sampling {
+                    temperature: s.qwen3_temperature,
+                    repetition_penalty: s.qwen3_repetition_penalty,
+                    subtalker_temperature: s.qwen3_subtalker_temperature,
+                    ..crate::qwen3tts::Sampling::default()
+                },
+                s.qwen3_icl,
+            )
+        })
         .unwrap_or_else(|_| {
             (
                 crate::zipvoice::DEFAULT_SPEED,
                 crate::zipvoice::DEFAULT_GUIDANCE,
                 "qwen3".to_string(),
+                crate::qwen3tts::Sampling::default(),
+                false,
             )
         });
-    // Reuse the last synthesis for identical text / voice / language / speed / engine instead of
+    // Reuse the last synthesis for identical text / voice / language / settings instead of
     // regenerating the wav on every "朗读" or send-key press.
     let cache_key = format!(
-        "{}\u{1f}{}\u{1f}{}\u{1f}{:.2}\u{1f}{:.2}\u{1f}{}",
+        "{}\u{1f}{}\u{1f}{}\u{1f}{:.2}\u{1f}{:.2}\u{1f}{}\u{1f}{:.2}\u{1f}{:.2}\u{1f}{:.2}\u{1f}{}",
         language,
         voice.as_deref().unwrap_or(""),
         text,
         zipvoice_speed,
         zipvoice_guidance,
-        clone_engine
+        clone_engine,
+        qwen3_sampling.temperature,
+        qwen3_sampling.repetition_penalty,
+        qwen3_sampling.subtalker_temperature,
+        qwen3_icl
     );
     let cached = state.synth_cache.lock().ok().and_then(|cache| {
         cache
@@ -286,6 +311,7 @@ pub fn synthesize(
         .unwrap_or(0);
     let out_path = out_dir.join(format!("voxflow_{stamp}.wav"));
 
+    let mut streamed = false;
     if let Some(id) = voice.as_deref().and_then(|v| v.strip_prefix("piper:")) {
         let (samples, rate) =
             with_piper_engine(&app, &state, id, |engine| engine.synthesize(&text))?;
@@ -294,7 +320,8 @@ pub fn synthesize(
         let profile = crate::clone::load_profile(&app, id)?;
         if clone_engine == "zipvoice" {
             // Zero-shot cloning with ZipVoice: synthesize directly from the saved
-            // reference audio + transcript.
+            // reference audio + transcript, streaming each sentence as it is
+            // generated.
             let voices_dir = app
                 .path()
                 .app_config_dir()
@@ -307,25 +334,73 @@ pub fn synthesize(
             } else {
                 crate::resample::resample_sinc(&mono, rate, crate::zipvoice::SR)
             };
-            let wav = with_zipvoice_engine(&app, &state, |engine| {
-                engine.synthesize(
-                    &text,
-                    &profile.reference_text,
-                    &pcm,
-                    &language,
-                    zipvoice_speed,
-                    zipvoice_guidance,
-                )
-            })?;
+            let (wav, completed) = run_stream(
+                &app,
+                &state,
+                crate::zipvoice::SR,
+                force_mic,
+                |push, _stopped| {
+                    with_zipvoice_engine(&app, &state, |engine| {
+                        engine.synthesize_stream(
+                            &text,
+                            &profile.reference_text,
+                            &pcm,
+                            &language,
+                            zipvoice_speed,
+                            zipvoice_guidance,
+                            push,
+                        )
+                    })
+                },
+            )?;
+            if !completed {
+                return Ok(Synthesis {
+                    output_path: String::new(),
+                });
+            }
             crate::clone::write_wav(&out_path, &wav, crate::zipvoice::SR)?;
         } else {
-            // Zero-shot cloning with Qwen3-TTS Base (x-vector only mode).
-            let spk = crate::clone::qwen3_speaker_embedding(&app, &state, &profile)?;
-            let wav = crate::state::with_qwen3_engine(&app, &state, |engine| {
-                engine.synthesize(&text, &language, &spk)
-            })?;
+            // Zero-shot cloning with Qwen3-TTS Base, streaming each codec frame as
+            // the model generates it. ICL mode additionally passes the reference
+            // RVQ codes + transcript so the delivery follows the reference clip.
+            let vref = crate::clone::qwen3_voice_ref(&app, &state, &profile, qwen3_icl)?;
+            let icl_ref = if qwen3_icl && !vref.codes.is_empty() {
+                Some(crate::qwen3tts::IclRef {
+                    codes: &vref.codes,
+                    ref_t: vref.ref_t,
+                    ref_text: &profile.reference_text,
+                })
+            } else {
+                None
+            };
+            let spk = &vref.spk_emb;
+            let (wav, completed) = run_stream(
+                &app,
+                &state,
+                crate::qwen3tts::SR,
+                force_mic,
+                |push, stopped| {
+                    crate::state::with_qwen3_engine(&app, &state, |engine| {
+                        engine.synthesize_stream(
+                            &text,
+                            &language,
+                            spk,
+                            &qwen3_sampling,
+                            icl_ref,
+                            stopped,
+                            push,
+                        )
+                    })
+                },
+            )?;
+            if !completed {
+                return Ok(Synthesis {
+                    output_path: String::new(),
+                });
+            }
             crate::clone::write_wav(&out_path, &wav, crate::qwen3tts::SR)?;
         }
+        streamed = true;
     } else {
         crate::tts::synthesize(&text, voice.as_deref(), &language, &out_path)?;
     }
@@ -339,10 +414,86 @@ pub fn synthesize(
         }
         cache.insert(cache_key, out_str.clone());
     }
-    play_audio_inner(&app, &state, &out_str, force_mic)?;
+    if !streamed {
+        play_audio_inner(&app, &state, &out_str, force_mic)?;
+    }
     Ok(Synthesis {
         output_path: out_str,
     })
+}
+
+/// Decide which output device to play on, matching the settings semantics:
+/// `force_mic` (send key) always targets the configured virtual device.
+fn playback_device(state: &AppState, force_mic: bool) -> Option<String> {
+    let settings = state
+        .settings
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| Settings::default());
+    if force_mic {
+        Some(settings.output_device).filter(|d| !d.trim().is_empty())
+    } else if settings.output_to_mic && !settings.output_device.trim().is_empty() {
+        Some(settings.output_device)
+    } else {
+        None
+    }
+}
+
+/// Start a live playback stream at `src_rate` and let `produce` push chunks
+/// into it (via the provided callback) while they are also accumulated for the
+/// final wav. `produce` returns whether synthesis completed (false = aborted by
+/// the engine). Returns `(all samples, completed)`. When playback is stopped by
+/// the user, synthesis is aborted and `completed` is false.
+fn run_stream(
+    app: &AppHandle,
+    state: &AppState,
+    src_rate: u32,
+    force_mic: bool,
+    produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool, &Arc<AtomicBool>) -> Result<bool, String>,
+) -> Result<(Vec<f32>, bool), String> {
+    let device = playback_device(state, force_mic);
+    stop_player(state);
+    let app_done = app.clone();
+    let (player, sink) = crate::player::play_stream(device.as_deref(), src_rate, move || {
+        settle_status(&app_done, "speaking");
+    })?;
+    let stopped = sink.stopped_flag();
+    if let Ok(mut guard) = state.player.lock() {
+        *guard = Some(player);
+    }
+    emit_status(app, state, "speaking");
+    let _ = app.emit("synth-streaming", ());
+
+    let mut all: Vec<f32> = Vec::new();
+    let result = {
+        let mut push = |chunk: &[f32]| -> bool {
+            if stopped.load(Ordering::Relaxed) || !sink.push(chunk) {
+                return false;
+            }
+            all.extend_from_slice(chunk);
+            true
+        };
+        produce(&mut push, &stopped)
+    };
+    match result {
+        Ok(completed) => {
+            if completed && !stopped.load(Ordering::Relaxed) {
+                if all.is_empty() {
+                    stop_player(state);
+                    return Err("语音合成结果为空".to_string());
+                }
+                sink.finish();
+                Ok((all, true))
+            } else {
+                stop_player(state);
+                Ok((all, false))
+            }
+        }
+        Err(e) => {
+            stop_player(state);
+            Err(e)
+        }
+    }
 }
 
 pub(crate) fn stop_player(state: &AppState) {
@@ -360,18 +511,7 @@ pub(crate) fn play_audio_inner(
     force_mic: bool,
 ) -> Result<(), String> {
     stop_player(state);
-    let settings = state
-        .settings
-        .lock()
-        .map(|s| s.clone())
-        .unwrap_or_else(|_| Settings::default());
-    let device = if force_mic {
-        Some(settings.output_device.clone()).filter(|d| !d.trim().is_empty())
-    } else if settings.output_to_mic && !settings.output_device.trim().is_empty() {
-        Some(settings.output_device.clone())
-    } else {
-        None
-    };
+    let device = playback_device(state, force_mic);
     let app_done = app.clone();
     let player = crate::player::play_file(Path::new(path), device.as_deref(), move || {
         settle_status(&app_done, "speaking");

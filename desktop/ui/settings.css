@@ -726,6 +726,35 @@ kbd.capturing {
   box-shadow: 0 1px 3px rgba(27, 29, 42, 0.1);
 }
 
+/* Engine-scoped tuning rows inside the clone engine section */
+.tune-group {
+  border-top: 1px solid var(--line);
+}
+
+.tune-group[hidden] {
+  display: none;
+}
+
+.tune-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 9px 0;
+}
+
+.tune-row + .tune-row {
+  border-top: 1px solid var(--line);
+}
+
+.tune-row:last-child {
+  padding-bottom: 0;
+}
+
+.tune-row .setting-note {
+  font-size: 11px;
+}
+
 /* ZipVoice speaking speed slider */
 .speed-range {
   width: 140px;

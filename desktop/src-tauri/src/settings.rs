@@ -37,6 +37,14 @@ pub struct Settings {
     pub zipvoice_guidance: f32,
     /// Zero-shot cloning engine for "我的音色": "qwen3" (default) or "zipvoice".
     pub clone_engine: String,
+    /// Qwen3-TTS talker sampling temperature (higher = more varied delivery).
+    pub qwen3_temperature: f32,
+    /// Qwen3-TTS repetition penalty (1.0 disables; >1 can flatten prosody).
+    pub qwen3_repetition_penalty: f32,
+    /// Qwen3-TTS sub-talker temperature (acoustic codes: pitch/energy variation).
+    pub qwen3_subtalker_temperature: f32,
+    /// Qwen3-TTS ICL mode: follow the reference clip's rhythm and intonation.
+    pub qwen3_icl: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +63,10 @@ impl Default for Settings {
             zipvoice_speed: crate::zipvoice::DEFAULT_SPEED,
             zipvoice_guidance: crate::zipvoice::DEFAULT_GUIDANCE,
             clone_engine: "qwen3".to_string(),
+            qwen3_temperature: crate::qwen3tts::DEFAULT_TEMPERATURE,
+            qwen3_repetition_penalty: crate::qwen3tts::DEFAULT_REPETITION_PENALTY,
+            qwen3_subtalker_temperature: crate::qwen3tts::DEFAULT_SUBTALKER_TEMPERATURE,
+            qwen3_icl: false,
         }
     }
 }
@@ -87,6 +99,27 @@ impl Settings {
         self.zipvoice_guidance = self
             .zipvoice_guidance
             .clamp(crate::zipvoice::MIN_GUIDANCE, crate::zipvoice::MAX_GUIDANCE);
+        if !self.qwen3_temperature.is_finite() {
+            self.qwen3_temperature = crate::qwen3tts::DEFAULT_TEMPERATURE;
+        }
+        self.qwen3_temperature = self.qwen3_temperature.clamp(
+            crate::qwen3tts::MIN_TEMPERATURE,
+            crate::qwen3tts::MAX_TEMPERATURE,
+        );
+        if !self.qwen3_repetition_penalty.is_finite() {
+            self.qwen3_repetition_penalty = crate::qwen3tts::DEFAULT_REPETITION_PENALTY;
+        }
+        self.qwen3_repetition_penalty = self.qwen3_repetition_penalty.clamp(
+            crate::qwen3tts::MIN_REPETITION_PENALTY,
+            crate::qwen3tts::MAX_REPETITION_PENALTY,
+        );
+        if !self.qwen3_subtalker_temperature.is_finite() {
+            self.qwen3_subtalker_temperature = crate::qwen3tts::DEFAULT_SUBTALKER_TEMPERATURE;
+        }
+        self.qwen3_subtalker_temperature = self.qwen3_subtalker_temperature.clamp(
+            crate::qwen3tts::MIN_SUBTALKER_TEMPERATURE,
+            crate::qwen3tts::MAX_SUBTALKER_TEMPERATURE,
+        );
     }
 
     pub fn validate(&self) -> Result<(), String> {

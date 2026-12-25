@@ -252,30 +252,72 @@
                     </div>
                   </div>
                 </div>
-              </section>
 
-              <section class="modal-section">
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">克隆语速</span>
-                    <span class="setting-note">ZipVoice 引擎的朗读速度（相对参考音频语速），数值越小越慢（默认 0.92；Qwen3-TTS 不使用此项）</span>
+                <div class="tune-group" data-engine-group="qwen3">
+                  <div class="tune-row" title="控制音高和强弱变化，默认 0.90；1.00–1.15 更有顿挫感，过高可能不稳">
+                    <div class="setting-info">
+                      <span class="setting-label">语气起伏</span>
+                      <span class="setting-note">音高和强弱变化，建议 1.00–1.15</span>
+                    </div>
+                    <div class="setting-control">
+                      <input type="range" id="qwen3Subtalker" class="speed-range" min="0.50" max="1.30" step="0.05" />
+                      <span id="qwen3SubtalkerValue" class="speed-value"></span>
+                    </div>
                   </div>
-                  <div class="setting-control">
-                    <input type="range" id="zipvoiceSpeed" class="speed-range" min="0.80" max="1.10" step="0.01" />
-                    <span id="zipvoiceSpeedValue" class="speed-value"></span>
+                  <div class="tune-row" title="采样随机性，默认 0.90；1.00 左右语气更放松自然，过高可能口胡或拖长">
+                    <div class="setting-info">
+                      <span class="setting-label">自然度</span>
+                      <span class="setting-note">采样随机性，建议 0.95–1.05</span>
+                    </div>
+                    <div class="setting-control">
+                      <input type="range" id="qwen3Temperature" class="speed-range" min="0.50" max="1.20" step="0.05" />
+                      <span id="qwen3TemperatureValue" class="speed-value"></span>
+                    </div>
+                  </div>
+                  <div class="tune-row" title="默认 1.05；压得太狠会让语调变平，觉得一板一眼时可试 1.00–1.02">
+                    <div class="setting-info">
+                      <span class="setting-label">重复惩罚</span>
+                      <span class="setting-note">越高越容易语调变平，可试 1.00–1.02</span>
+                    </div>
+                    <div class="setting-control">
+                      <input type="range" id="qwen3RepPenalty" class="speed-range" min="0.90" max="1.20" step="0.01" />
+                      <span id="qwen3RepPenaltyValue" class="speed-value"></span>
+                    </div>
+                  </div>
+                  <div class="tune-row" title="同时参考录音的节奏和语调，朗读更接近参考录音的语气；偶发不稳可关闭">
+                    <div class="setting-info">
+                      <span class="setting-label">跟随参考语调（ICL）</span>
+                      <span class="setting-note">参考录音的节奏和语气，参考本身要有起伏</span>
+                    </div>
+                    <div class="setting-control">
+                      <label class="switch">
+                        <input type="checkbox" id="qwen3Icl" />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
                   </div>
                 </div>
-              </section>
 
-              <section class="modal-section">
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">克隆相似度（CFG）</span>
-                    <span class="setting-note">ZipVoice 引擎的引导强度，1.0 为默认；调到 1.3–1.8 通常更贴近参考音色，过高可能失真或僵硬（Qwen3-TTS 不使用此项）</span>
+                <div class="tune-group" data-engine-group="zipvoice" hidden>
+                  <div class="tune-row" title="相对参考音频语速，数值越小越慢（默认 0.92）">
+                    <div class="setting-info">
+                      <span class="setting-label">克隆语速</span>
+                      <span class="setting-note">相对参考音频语速，越小越慢</span>
+                    </div>
+                    <div class="setting-control">
+                      <input type="range" id="zipvoiceSpeed" class="speed-range" min="0.80" max="1.10" step="0.01" />
+                      <span id="zipvoiceSpeedValue" class="speed-value"></span>
+                    </div>
                   </div>
-                  <div class="setting-control">
-                    <input type="range" id="zipvoiceGuidance" class="speed-range" min="1.00" max="2.00" step="0.05" />
-                    <span id="zipvoiceGuidanceValue" class="speed-value"></span>
+                  <div class="tune-row" title="引导强度，1.0 为默认；1.3–1.8 通常更贴近参考音色，过高可能失真或僵硬">
+                    <div class="setting-info">
+                      <span class="setting-label">克隆相似度（CFG）</span>
+                      <span class="setting-note">1.3–1.8 更贴近参考音色，过高易失真</span>
+                    </div>
+                    <div class="setting-control">
+                      <input type="range" id="zipvoiceGuidance" class="speed-range" min="1.00" max="2.00" step="0.05" />
+                      <span id="zipvoiceGuidanceValue" class="speed-value"></span>
+                    </div>
                   </div>
                 </div>
               </section>

@@ -185,8 +185,9 @@ async function doSynthesize(textOverride, opts = {}) {
     };
     if (opts.toMic) args.toMic = true;
     const res = await invoke("synthesize", args);
-    state.outputPath = res.outputPath;
-    return true;
+    state.outputPath = res.outputPath || null;
+    // Empty outputPath means playback was stopped before synthesis finished.
+    return Boolean(res.outputPath);
   } catch (e) {
     setStatus(String(e), "error");
     return false;
@@ -276,6 +277,15 @@ async function initEvents() {
   await tauri.event.listen("send-hotkey", () => sendToMic());
   await tauri.event.listen("toggle-recording", () => toggleRecording());
   await tauri.event.listen("model-download", (event) => onModelProgress(event.payload));
+  await tauri.event.listen("synth-streaming", () => {
+    if (!state.synthesizing) return;
+    $("synthBtn").textContent = "播放中…";
+    setDot("ok");
+    setStatus(
+      state.settings.output_to_mic ? "正在送到虚拟声卡…" : "正在播放…",
+      "ok"
+    );
+  });
   await tauri.event.listen("continuous-result", (event) => {
     handleTranscription(event.payload, { append: true });
   });
@@ -480,6 +490,24 @@ async function init() {
     });
     $("zipvoiceGuidance").addEventListener("change", (e) =>
       patchSettings({ zipvoice_guidance: Number(e.target.value) })
+    );
+  }
+  const wireQwenSlider = (id, valueId, field) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("input", (e) => {
+      if ($(valueId)) $(valueId).textContent = Number(e.target.value).toFixed(2);
+    });
+    el.addEventListener("change", (e) =>
+      patchSettings({ [field]: Number(e.target.value) })
+    );
+  };
+  wireQwenSlider("qwen3Subtalker", "qwen3SubtalkerValue", "qwen3_subtalker_temperature");
+  wireQwenSlider("qwen3Temperature", "qwen3TemperatureValue", "qwen3_temperature");
+  wireQwenSlider("qwen3RepPenalty", "qwen3RepPenaltyValue", "qwen3_repetition_penalty");
+  if ($("qwen3Icl")) {
+    $("qwen3Icl").addEventListener("change", (e) =>
+      patchSettings({ qwen3_icl: e.target.checked })
     );
   }
 

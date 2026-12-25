@@ -4,14 +4,16 @@
 //! `third_party/qwentts` by build.rs and loaded dynamically to avoid clashing
 //! with whisper.cpp's own ggml copy linked into the binary.
 //!
-//! Only the x-vector clone mode is used: enrollment extracts an ECAPA speaker
-//! embedding from the reference clip once (`extract_voice_ref`), and synthesis
-//! conditions the model on that embedding (`ref_spk_emb` only, no reference
-//! text / RVQ codes). This is stable for short references and short target
-//! texts, unlike ICL mode.
+//! Enrollment extracts an ECAPA speaker embedding from the reference clip once
+//! (`extract_voice_ref`), and synthesis conditions the model on that embedding
+//! (x-vector clone). Optionally it can also pass the reference RVQ codes and
+//! transcript (ICL mode) so the output follows the reference clip's rhythm and
+//! intonation; x-vector mode remains the fallback when ICL is disabled or the
+//! codes are unavailable.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use libloading::Library;
@@ -25,6 +27,18 @@ pub const MODEL_FILES: [&str; 2] = [TALKER_FILE, TOKENIZER_FILE];
 pub const SPK_DIM: usize = 2048;
 
 const QT_ABI_VERSION: i32 = 6;
+const QT_STATUS_CANCELLED: i32 = -5;
+
+/// Expressive-parameter ranges exposed in settings.
+pub const DEFAULT_TEMPERATURE: f32 = 0.9;
+pub const MIN_TEMPERATURE: f32 = 0.5;
+pub const MAX_TEMPERATURE: f32 = 1.2;
+pub const DEFAULT_REPETITION_PENALTY: f32 = 1.05;
+pub const MIN_REPETITION_PENALTY: f32 = 0.90;
+pub const MAX_REPETITION_PENALTY: f32 = 1.20;
+pub const DEFAULT_SUBTALKER_TEMPERATURE: f32 = 0.9;
+pub const MIN_SUBTALKER_TEMPERATURE: f32 = 0.5;
+pub const MAX_SUBTALKER_TEMPERATURE: f32 = 1.3;
 
 #[cfg(target_os = "windows")]
 const LIB_FILE: &str = "qwen.dll";
@@ -112,6 +126,8 @@ struct Api {
     qt_tts_default_params: unsafe extern "C" fn(*mut QtTtsParams),
     qt_synthesize:
         unsafe extern "C" fn(*mut QtContext, *const QtTtsParams, *mut QtAudio) -> c_int,
+    // Only the buffered (test-only) synthesize path allocates a QtAudio.
+    #[allow(dead_code)]
     qt_audio_free: unsafe extern "C" fn(*mut QtAudio),
 }
 
@@ -233,7 +249,14 @@ impl Engine {
     }
 
     /// Extract the 2048-dim ECAPA speaker embedding from 24 kHz mono PCM.
+    #[cfg(test)]
     pub fn extract_voice_ref(&mut self, pcm: &[f32]) -> Result<Vec<f32>, String> {
+        Ok(self.extract_voice_ref_full(pcm)?.spk_emb)
+    }
+
+    /// Extract both the speaker embedding and the reference RVQ codes (for
+    /// ICL mode) from 24 kHz mono PCM.
+    pub fn extract_voice_ref_full(&mut self, pcm: &[f32]) -> Result<VoiceRef, String> {
         if pcm.is_empty() {
             return Err("参考音频为空".to_string());
         }
@@ -250,18 +273,32 @@ impl Engine {
             return Err(last_error(self.api, "提取参考音色失败"));
         }
         let dim = out.ref_spk_dim.max(0) as usize;
-        let emb = if out.ref_spk_emb.is_null() || dim == 0 {
+        let spk_emb = if out.ref_spk_emb.is_null() || dim == 0 {
             Vec::new()
         } else {
             unsafe { std::slice::from_raw_parts(out.ref_spk_emb, dim) }.to_vec()
         };
+        let num_codebooks = out.num_codebooks.max(0);
+        let ref_t = out.ref_t.max(0);
+        let code_len = num_codebooks as usize * ref_t as usize;
+        let codes = if out.ref_codes.is_null() || code_len == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(out.ref_codes, code_len) }.to_vec()
+        };
         unsafe { (self.api.qt_voice_ref_free)(&mut out) };
-        if emb.is_empty() {
+        if spk_emb.is_empty() {
             return Err("提取参考音色失败：音色向量为空".to_string());
         }
-        Ok(emb)
+        Ok(VoiceRef {
+            spk_emb,
+            codes,
+            ref_t,
+            num_codebooks,
+        })
     }
 
+#[cfg(test)]
     /// Zero-shot synthesis in x-vector only mode. Returns 24 kHz mono PCM.
     pub fn synthesize(
         &mut self,
@@ -305,6 +342,93 @@ impl Engine {
         }
         Ok(samples)
     }
+
+    /// Zero-shot synthesis in x-vector only mode, streaming audio to
+    /// `on_chunk` as the model generates it (one codec frame, ~80 ms of 24 kHz
+    /// mono PCM, per call). `on_chunk` runs on the library's compute worker
+    /// thread: it must not call back into the qwen API and should not block.
+    /// Returns `Ok(true)` when the whole text was synthesized, `Ok(false)`
+    /// when synthesis was aborted (`on_chunk` returned `false` or `stopped`
+    /// was set).
+    pub fn synthesize_stream<F>(
+        &mut self,
+        text: &str,
+        language: &str,
+        spk_emb: &[f32],
+        sampling: &Sampling,
+        icl: Option<IclRef<'_>>,
+        stopped: &AtomicBool,
+        on_chunk: F,
+    ) -> Result<bool, String>
+    where
+        F: FnMut(&[f32]) -> bool,
+    {
+        if spk_emb.is_empty() {
+            return Err("音色向量为空，请重新录入音色".to_string());
+        }
+        let text_c = CString::new(text).map_err(|_| "待合成文本包含非法字符".to_string())?;
+        let lang = lang_name(language);
+        let lang_c = CString::new(lang).map_err(|_| "语言参数非法".to_string())?;
+        let icl_text_c = match &icl {
+            Some(icl) => Some(
+                CString::new(icl.ref_text)
+                    .map_err(|_| "参考文本包含非法字符".to_string())?,
+            ),
+            None => None,
+        };
+        let mut params: QtTtsParams = unsafe { std::mem::zeroed() };
+        unsafe { (self.api.qt_tts_default_params)(&mut params) };
+        params.abi_version = QT_ABI_VERSION;
+        params.text = text_c.as_ptr();
+        params.lang = lang_c.as_ptr();
+        params.ref_spk_emb = spk_emb.as_ptr();
+        params.ref_spk_dim = spk_emb.len() as c_int;
+        params.seed = -1;
+        params.max_new_tokens = max_new_tokens(text);
+        sampling.apply(&mut params);
+        if let (Some(icl), Some(ref_text_c)) = (&icl, &icl_text_c) {
+            if !icl.codes.is_empty() && icl.ref_t > 0 {
+                params.ref_codes = icl.codes.as_ptr();
+                params.ref_t = icl.ref_t;
+                params.ref_text = ref_text_c.as_ptr();
+            }
+        }
+        let mut on_chunk = on_chunk;
+        params.cancel = Some(cancel_trampoline);
+        params.cancel_user_data = stopped as *const AtomicBool as *mut c_void;
+        params.on_chunk = Some(chunk_trampoline::<F>);
+        params.on_chunk_user_data = &mut on_chunk as *mut F as *mut c_void;
+        let mut out: QtAudio = unsafe { std::mem::zeroed() };
+        let rc = unsafe { (self.api.qt_synthesize)(self.ctx, &params, &mut out) };
+        if rc == QT_STATUS_CANCELLED {
+            return Ok(false);
+        }
+        if rc != 0 {
+            return Err(last_error(self.api, "Qwen3-TTS 合成失败"));
+        }
+        Ok(!stopped.load(Ordering::Relaxed))
+    }
+}
+
+unsafe extern "C" fn cancel_trampoline(user_data: *mut c_void) -> bool {
+    if user_data.is_null() {
+        return false;
+    }
+    let stopped = &*(user_data as *const AtomicBool);
+    stopped.load(Ordering::Relaxed)
+}
+
+unsafe extern "C" fn chunk_trampoline<F: FnMut(&[f32]) -> bool>(
+    samples: *const f32,
+    n_samples: c_int,
+    user_data: *mut c_void,
+) -> bool {
+    if user_data.is_null() || samples.is_null() || n_samples <= 0 {
+        return true;
+    }
+    let cb = &mut *(user_data as *mut F);
+    let slice = std::slice::from_raw_parts(samples, n_samples as usize);
+    cb(slice)
 }
 
 fn path_to_cstring(path: &Path) -> Result<CString, String> {
@@ -334,6 +458,67 @@ fn lang_name(language: &str) -> &'static str {
     } else {
         "auto"
     }
+}
+
+/// Sampling configuration for Qwen3-TTS. Defaults match the upstream reference
+/// (`third_party/qwentts/src/sampling-defaults.h`). The talker stack samples
+/// the semantic codes; the sub-talker samples the acoustic codes that carry
+/// much of the pitch / energy variation, so its settings have the largest
+/// effect on how lively the prosody sounds.
+#[derive(Debug, Clone, Copy)]
+pub struct Sampling {
+    pub temperature: f32,
+    pub top_k: i32,
+    pub top_p: f32,
+    pub repetition_penalty: f32,
+    pub subtalker_temperature: f32,
+    pub subtalker_top_k: i32,
+    pub subtalker_top_p: f32,
+}
+
+impl Default for Sampling {
+    fn default() -> Self {
+        Self {
+            temperature: DEFAULT_TEMPERATURE,
+            top_k: 50,
+            top_p: 1.0,
+            repetition_penalty: DEFAULT_REPETITION_PENALTY,
+            subtalker_temperature: DEFAULT_SUBTALKER_TEMPERATURE,
+            subtalker_top_k: 50,
+            subtalker_top_p: 1.0,
+        }
+    }
+}
+
+impl Sampling {
+    fn apply(&self, params: &mut QtTtsParams) {
+        let or = |v: f32, default: f32| if v.is_finite() { v } else { default };
+        params.temperature = or(self.temperature, 0.9).clamp(0.0, 2.0);
+        params.top_k = self.top_k.max(1);
+        params.top_p = or(self.top_p, 1.0).clamp(0.0, 1.0);
+        params.repetition_penalty = or(self.repetition_penalty, 1.05).clamp(0.8, 1.5);
+        params.subtalker_temperature = or(self.subtalker_temperature, 0.9).clamp(0.0, 2.0);
+        params.subtalker_top_k = self.subtalker_top_k.max(1);
+        params.subtalker_top_p = or(self.subtalker_top_p, 1.0).clamp(0.0, 1.0);
+    }
+}
+
+/// Voice-clone conditioning extracted from a reference clip: the speaker
+/// embedding always; the reference RVQ codes are used for ICL mode.
+pub struct VoiceRef {
+    pub spk_emb: Vec<f32>,
+    pub codes: Vec<i32>,
+    pub ref_t: i32,
+    pub num_codebooks: i32,
+}
+
+/// Optional in-context-learning reference: the transcript plus the RVQ codes
+/// from [`Engine::extract_voice_ref_full`]. Passing these lets the model follow
+/// the reference clip's rhythm and intonation instead of only its timbre.
+pub struct IclRef<'a> {
+    pub codes: &'a [i32],
+    pub ref_t: i32,
+    pub ref_text: &'a str,
 }
 
 /// Cap the autoregressive decode so a degenerate sample cannot run away to
@@ -399,6 +584,82 @@ mod tests {
         assert!(dur > 0.5, "audio too short: {dur}s");
         assert!(wav.iter().all(|v| v.is_finite()));
         assert!(wav.iter().any(|v| v.abs() > 0.01), "audio is silent");
+    }
+
+    #[test]
+    fn qwen3_synthesize_stream_local() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = root.join("models/qwen3tts");
+        if !qwen3tts_dir_has_models(&dir) {
+            eprintln!("skip: qwen3tts models missing");
+            return;
+        }
+        let ref_path = root.join("samples/my_voice.wav");
+        if !ref_path.is_file() {
+            eprintln!("skip: reference audio missing");
+            return;
+        }
+        let (mono, rate) = crate::stt::decode_mono(&ref_path).expect("decode ref");
+        let pcm = if rate == SR {
+            mono
+        } else {
+            crate::resample::resample_sinc(&mono, rate, SR)
+        };
+        let mut engine = Engine::load(None, &dir).expect("load qwen3 engine");
+        let emb = engine.extract_voice_ref(&pcm).expect("extract spk");
+
+        let stopped = AtomicBool::new(false);
+        let t0 = std::time::Instant::now();
+        let mut chunks: Vec<Vec<f32>> = Vec::new();
+        let mut first_chunk_at: Option<std::time::Duration> = None;
+        let completed = engine
+            .synthesize_stream(
+                "你好，欢迎使用 Vox Flow。",
+                "zh",
+                &emb,
+                &Sampling::default(),
+                None,
+                &stopped,
+                |c| {
+                if first_chunk_at.is_none() {
+                    first_chunk_at = Some(t0.elapsed());
+                }
+                chunks.push(c.to_vec());
+                true
+            })
+            .expect("stream synthesize");
+        let total_elapsed = t0.elapsed();
+        assert!(completed, "stream should complete");
+        let total: usize = chunks.iter().map(|c| c.len()).sum();
+        let dur = total as f32 / SR as f32;
+        println!(
+            "qwen3 stream: {dur:.2}s audio in {} chunks, first chunk at {:.2}s, total {:.2}s",
+            chunks.len(),
+            first_chunk_at.unwrap_or_default().as_secs_f32(),
+            total_elapsed.as_secs_f32()
+        );
+        assert!(chunks.len() > 1, "expected multiple streamed chunks");
+        assert!(dur > 0.5, "audio too short: {dur}s");
+        assert!(chunks.iter().flatten().all(|v| v.is_finite()));
+
+        // Aborting after the first chunk cancels synthesis.
+        let stopped = AtomicBool::new(false);
+        let mut got = 0usize;
+        let completed = engine
+            .synthesize_stream(
+                "你好，欢迎使用 Vox Flow。",
+                "zh",
+                &emb,
+                &Sampling::default(),
+                None,
+                &stopped,
+                |_| {
+                got += 1;
+                false
+            })
+            .expect("stream synthesize abort");
+        assert!(!completed, "abort should report incomplete");
+        assert_eq!(got, 1, "abort should stop after the first chunk");
     }
 
     fn qwen3tts_dir_has_models(dir: &Path) -> bool {

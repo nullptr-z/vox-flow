@@ -132,6 +132,7 @@ impl Engine {
     /// `speed` scales speech duration: smaller is slower, 1.0 is the model default.
     /// `guidance` is classifier-free guidance (1.0 = off, higher follows the
     /// reference more strongly).
+#[cfg(test)]
     pub fn synthesize(
         &mut self,
         text: &str,
@@ -141,6 +142,39 @@ impl Engine {
         speed: f32,
         guidance: f32,
     ) -> Result<Vec<f32>, String> {
+        let mut out: Vec<f32> = Vec::new();
+        self.synthesize_stream(
+            text,
+            prompt_text,
+            prompt_pcm,
+            language,
+            speed,
+            guidance,
+            |chunk| {
+                out.extend_from_slice(chunk);
+                true
+            },
+        )?;
+        Ok(out)
+    }
+
+    /// Like [`synthesize`](Self::synthesize), but invokes `on_chunk` with each
+    /// sentence's PCM as soon as it is generated, so playback can start before
+    /// the whole text has been synthesized. Returns `Ok(true)` when finished,
+    /// or `Ok(false)` if `on_chunk` returned `false` (playback stopped).
+    pub fn synthesize_stream<F>(
+        &mut self,
+        text: &str,
+        prompt_text: &str,
+        prompt_pcm: &[f32],
+        language: &str,
+        speed: f32,
+        guidance: f32,
+        mut on_chunk: F,
+    ) -> Result<bool, String>
+    where
+        F: FnMut(&[f32]) -> bool,
+    {
         let speed = if speed.is_finite() {
             speed.clamp(MIN_SPEED, MAX_SPEED)
         } else {
@@ -172,7 +206,7 @@ impl Engine {
             return Err("待合成文本为空".to_string());
         }
 
-        let mut out: Vec<f32> = Vec::new();
+        let mut produced = false;
         let mut last_err: Option<String> = None;
         for sentence in sentences {
             let tokens = self.tokenize_text(&sentence, zh);
@@ -187,16 +221,23 @@ impl Engine {
                 speed,
                 guidance,
             ) {
-                Ok(mut samples) => out.append(&mut samples),
+                Ok(samples) => {
+                    if !samples.is_empty() {
+                        produced = true;
+                        if !on_chunk(&samples) {
+                            return Ok(false);
+                        }
+                    }
+                }
                 Err(e) => last_err = Some(e),
             }
         }
-        if out.is_empty() {
+        if !produced {
             return Err(last_err.unwrap_or_else(|| {
                 "文本无法转换为音素（可能包含词典未收录的字词）".to_string()
             }));
         }
-        Ok(out)
+        Ok(true)
     }
 
     fn process(
