@@ -64,7 +64,7 @@ desktop/
 models/                    # 本地开发模型目录（不入库，运行时可自动下载到应用数据目录；qwen3tts-lib 由 build.rs 生成）
 .github/workflows/build-installers.yml     # 构建 Windows NSIS 与 macOS 通用 DMG 并发布 Release
 .github/workflows/build-qwen3tts-test.yml  # 手动触发：构建 Qwen3-TTS Windows 测试包（Vulkan CLI）
-scripts/release.sh         # 全自动发布脚本（提交改动、升级版本、打 tag、推送）
+release.sh                 # 全自动发布脚本（提交改动、升级版本、打 tag、推送）
 ```
 
 ## 本地开发（macOS）
@@ -89,9 +89,9 @@ npm run dev        # 或 npx tauri dev
 推荐直接用发布脚本，一条命令完成提交、升级版本号、打 tag、推送：
 
 ```bash
-scripts/release.sh              # patch 版本 +1（如 0.1.13 -> 0.1.14）
-scripts/release.sh 0.2.0        # 指定版本号
-scripts/release.sh -m "改动说明" # 工作区有未提交改动时自动提交并带上说明
+./release.sh              # patch 版本 +1（如 0.1.13 -> 0.1.14）
+./release.sh 0.2.0        # 指定版本号
+./release.sh -m "改动说明" # 工作区有未提交改动时自动提交并带上说明
 ```
 
 脚本会自动检查 `node --check` 和 `cargo check --tests`（可用 `--skip-checks` 跳过），推送 `v*` tag 后 GitHub Actions 自动：

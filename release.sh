@@ -3,15 +3,15 @@
 # 推送 tag 后，GitHub Actions 会构建 Windows 安装包和 macOS 通用 DMG，并自动创建 Release。
 #
 # 用法:
-#   scripts/release.sh                 # patch 版本 +1（0.1.13 -> 0.1.14）
-#   scripts/release.sh 0.2.0           # 指定版本号
-#   scripts/release.sh minor           # 升级 minor（0.1.13 -> 0.2.0）
-#   scripts/release.sh -m "说明"       # 同时指定未提交改动的 commit 说明
+#   ./release.sh                 # patch 版本 +1（0.1.13 -> 0.1.14）
+#   ./release.sh 0.2.0           # 指定版本号
+#   ./release.sh minor           # 升级 minor（0.1.13 -> 0.2.0）
+#   ./release.sh -m "说明"       # 同时指定未提交改动的 commit 说明
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-用法: scripts/release.sh [版本号|patch|minor|major] [选项]
+用法: ./release.sh [版本号|patch|minor|major] [选项]
 
 不传版本时自动把 patch 版本 +1（如 0.1.13 -> 0.1.14）。
 工作区有未提交改动时会自动提交为一个 commit，再提交版本号升级 commit 并打 tag。
@@ -70,8 +70,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
 die() { echo "错误: $*" >&2; exit 1; }
