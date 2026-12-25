@@ -327,3 +327,13 @@
 - 改动：`settings.rs` 新增 `whisper_model`（默认 `medium`，未知值归一化为 medium）+ `settings::whisper_model(app)`；`models.rs` 列表项 id 改为 `whisper:<key>`（`download()` 仍兼容旧 `"whisper"` = medium），`find_whisper` 按所选模型查找，未安装时回退到其他已安装的 Whisper 模型（旧用户只装 medium 不受影响）；`ModelFileInfo` 增加 `active` 字段
 - UI：设置 → 模型与语音 → 模型文件，两个 Whisper 模型并列（Medium 必选默认 / Large v3 Turbo 可选）；已安装非当前项显示「使用」按钮，点击写入 `whisper_model` 并刷新；当前项显示「使用中」；`required` 跟随当前所选模型（缺当前模型时设置齿轮红点 + 自动勾选）
 - 验证：`cargo check --tests` 通过、`node --check` 通过；未做真机下载/切换实测（大模型实际速度待测，尤其 Windows 纯 CPU）
+
+## 2026-12-25 Windows 录制音色/试听声音偏小
+
+- 现象：Windows 上设置里收录系统声音创建音色（WASAPI loopback）录制结果很小，试听该录音同样很小。
+- 原因：WASAPI loopback 采集的是当前渲染音量的信号（受系统音量/音量合成器里应用音量影响），低音量播放微信语音等会录出很轻的文件；试听又原样播放这个安静文件。macOS Process Tap 采到的是未衰减的流，所以只在 Windows 明显。
+- 修复：新增 `src/loudness.rs::boost_quiet`（峰值低于 0.9 且非静音时线性增益到 0.9，上限约 +30 dB；已够响或静音保持不变）：
+  - `model_cmds::stop_corpus_recording` 保存前增益，并写 diag 日志 `corpus capture: samples=… rate=… peak=… gain=…`；
+  - `player::play_file` 解码后增益，旧的安静语料试听也变得正常响亮（`play_stream` 流式朗读不改）；
+  - `clone::load_reference_clip` 裁剪静音后增益，录入的参考音频统一到正常电平，有利于克隆。
+- 未在本机编译/实测（Linux 仅改代码）；已加 `loudness` 单测 3 项，待 Windows CI 构建 & 真机确认。

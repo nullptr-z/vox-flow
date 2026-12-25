@@ -159,10 +159,13 @@ pub fn play_file(
 
     let handle = std::thread::spawn(move || {
         let result = (|| -> Result<(), String> {
-            let (samples, rate) = decode_audio(&path)?;
+            let (mut samples, rate) = decode_audio(&path)?;
             if samples.is_empty() {
                 return Err("音频为空，无法播放".to_string());
             }
+            // Quiet clips (e.g. corpus recordings captured at low system
+            // volume, or already-saved ones) should still be audible in preview.
+            crate::loudness::boost_quiet(&mut samples);
 
             let host = cpal::default_host();
             let dev = resolve_output_device(&host, device.as_deref())?;

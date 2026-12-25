@@ -9,6 +9,7 @@ mod corpus;
 mod correct;
 mod diag;
 mod hotwords;
+mod loudness;
 mod model_cmds;
 mod models;
 mod onnx;

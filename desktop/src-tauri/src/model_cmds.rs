@@ -146,7 +146,7 @@ pub fn stop_corpus_recording(
         .take();
     let result = (|| -> Result<crate::corpus::CorpusFile, String> {
         let active = active.ok_or_else(|| "当前没有在收录".to_string())?;
-        let (samples, rate) = active.capture.stop()?;
+        let (mut samples, rate) = active.capture.stop()?;
         let peak = samples.iter().fold(0f32, |m, v| m.max(v.abs()));
         if samples.is_empty() || peak < 1e-4 {
             crate::diag::log(&format!(
@@ -166,6 +166,14 @@ pub fn stop_corpus_recording(
                 return Err("没有收录到声音：请确认系统正在播放声音后重试".to_string());
             }
         }
+        // Low system/app volume makes WASAPI loopback (and other captures)
+        // quiet; boost the clip so the saved recording and its preview are at
+        // a normal listening level.
+        let gain = crate::loudness::boost_quiet(&mut samples);
+        crate::diag::log(&format!(
+            "corpus capture: samples={} rate={rate} peak={peak:.5} gain={gain:.2}",
+            samples.len()
+        ));
         crate::corpus::save_recording(&app, &samples, rate)
     })();
     let _ = app.emit("corpus-state", CorpusStateEvent { recording: false });
