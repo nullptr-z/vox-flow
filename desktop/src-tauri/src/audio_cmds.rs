@@ -12,9 +12,9 @@ use tauri_plugin_global_shortcut::Shortcut;
 
 use crate::settings::Settings;
 use crate::state::{
-    emit_status, emit_status_with_text, find_model, output_dir, settle_status, transcribe_cached,
-    with_piper_engine, with_zipvoice_engine, ActiveRecording, AppState, ContinuousSession,
-    Synthesis,
+    emit_status, emit_status_with_text, ensure_stt_model, output_dir, settle_status,
+    transcribe_audio_file, transcribe_cached, with_piper_engine, with_zipvoice_engine,
+    ActiveRecording, AppState, ContinuousSession, Synthesis,
 };
 use crate::stt::Transcription;
 
@@ -104,8 +104,7 @@ pub fn stop_recording(
         if duration < 0.3 {
             return Err("录音太短".to_string());
         }
-        let model = find_model(&app)?;
-        transcribe_cached(&app, &state, &model, &samples, rate, &language, duration)
+        transcribe_cached(&app, &state, &samples, rate, &language, duration)
     })();
     settle_status(&app, "transcribing");
     result
@@ -140,14 +139,13 @@ pub fn start_continuous(
         return Err("已在持续监听中".to_string());
     }
     stop_player(&state);
-    let model = find_model(&app)?;
+    ensure_stt_model(&app)?;
 
     let (chunk_tx, chunk_rx) = mpsc::channel::<(Vec<f32>, u32)>();
     let alive = Arc::new(AtomicBool::new(true));
     let worker_alive = alive.clone();
     let app_worker = app.clone();
     let language_worker = language.clone();
-    let model_worker = model.clone();
 
     std::thread::spawn(move || {
         while let Ok((samples, rate)) = chunk_rx.recv() {
@@ -163,7 +161,6 @@ pub fn start_continuous(
             let res = transcribe_cached(
                 &app_worker,
                 &st,
-                &model_worker,
                 &samples,
                 rate,
                 &language_worker,
@@ -244,7 +241,7 @@ pub fn stop_continuous(app: AppHandle, state: State<'_, AppState>) -> Result<(),
     Ok(())
 }
 
-/// Local speech-to-text from an audio file with whisper.cpp.
+/// Local speech-to-text from an audio file with the selected STT engine.
 #[tauri::command(async)]
 pub fn transcribe(
     app: AppHandle,
@@ -252,22 +249,7 @@ pub fn transcribe(
     audio_path: String,
     language: String,
 ) -> Result<Transcription, String> {
-    let model = find_model(&app)?;
-    let (correct_zh, hotword_packs, custom_hotwords) = state
-        .settings
-        .lock()
-        .map(|s| (s.zh_correct, s.hotword_packs.clone(), s.custom_hotwords.clone()))
-        .unwrap_or((true, Vec::new(), Vec::new()));
-    let hotwords = crate::hotwords::resolve(&app, &hotword_packs, &custom_hotwords);
-    state.transcribe_cancel.store(false, Ordering::Relaxed);
-    crate::stt::transcribe_file(
-        &model,
-        Path::new(&audio_path),
-        &language,
-        correct_zh,
-        &hotwords,
-        Some(state.transcribe_cancel.clone()),
-    )
+    transcribe_audio_file(&app, &state, Path::new(&audio_path), &language)
 }
 
 /// Synthesize speech with the selected voice, save as wav, then play it.

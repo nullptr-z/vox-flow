@@ -96,6 +96,30 @@ const QWEN3TTS_URLS: &[&str] = &[
 ];
 const QWEN3TTS_TOTAL_DOWNLOAD: u64 = QWEN3TTS_TOKENIZER_SIZE + QWEN3TTS_TALKER_SIZE;
 
+const SENSEVOICE_MODEL_SIZE: u64 = 239_233_841;
+const SENSEVOICE_MODEL_SHA256: &str =
+    "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51";
+const SENSEVOICE_TOKENS_SIZE: u64 = 315_894;
+const SENSEVOICE_TOKENS_SHA256: &str =
+    "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc";
+const SENSEVOICE_URLS: &[&str] = &[
+    "https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/",
+    "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/",
+];
+const SENSEVOICE_TOTAL_DOWNLOAD: u64 = SENSEVOICE_MODEL_SIZE + SENSEVOICE_TOKENS_SIZE;
+
+const ZH_LM_MODEL_SIZE: u64 = 103_551_774;
+const ZH_LM_MODEL_SHA256: &str =
+    "231bfd71483eaa0485aa8142f086f6d5bd1fe53a7e36395d05d88893a1b9642a";
+const ZH_LM_VOCAB_SIZE: u64 = 109_540;
+const ZH_LM_VOCAB_SHA256: &str =
+    "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c";
+const ZH_LM_BASE_URLS: &[&str] = &[
+    "https://hf-mirror.com/onnx-community/chinese-roberta-wwm-ext-ONNX/resolve/main/",
+    "https://huggingface.co/onnx-community/chinese-roberta-wwm-ext-ONNX/resolve/main/",
+];
+const ZH_LM_TOTAL_DOWNLOAD: u64 = ZH_LM_MODEL_SIZE + ZH_LM_VOCAB_SIZE;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelFileInfo {
     pub id: String,
@@ -199,8 +223,63 @@ pub fn find_whisper(app: &AppHandle) -> Option<PathBuf> {
         .find_map(|spec| find_whisper_file(app, spec.file))
 }
 
+fn sensevoice_dir_valid(dir: &Path) -> bool {
+    crate::sensevoice::MODEL_FILES
+        .iter()
+        .all(|f| dir.join(f).is_file())
+}
+
+pub fn find_sensevoice(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("VOX_FLOW_SENSEVOICE_DIR") {
+        let dir = PathBuf::from(dir);
+        if sensevoice_dir_valid(&dir) {
+            return Some(dir);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("sensevoice"));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join("sensevoice"));
+        candidates.push(dir.join("sensevoice"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("sensevoice"));
+            candidates.push(dir.join("sensevoice"));
+        }
+    }
+    candidates.push(crate::state::repo_root().join("models").join("sensevoice"));
+    candidates.into_iter().find(|d| sensevoice_dir_valid(d))
+}
+
 /// Locate a downloaded hotword lexicon file (e.g. `wow.txt`) under
 /// `models/hotwords/` in the app data dir, resources, or dev checkout.
+fn zh_lm_dir_valid(dir: &Path) -> bool {
+    crate::zh_lm::MODEL_FILES.iter().all(|f| dir.join(f).is_file())
+}
+
+/// Locate the downloaded Chinese sentence-correction model directory.
+pub fn find_zh_lm(app: &AppHandle) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("zh-lm"));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join("zh-lm"));
+        candidates.push(dir.join("zh-lm"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("zh-lm"));
+            candidates.push(dir.join("zh-lm"));
+        }
+    }
+    candidates.push(crate::state::repo_root().join("models").join("zh-lm"));
+    candidates.into_iter().find(|d| zh_lm_dir_valid(d))
+}
+
 pub fn find_hotword(app: &AppHandle, file: &str) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(dir) = app_models_dir(app) {
@@ -286,6 +365,8 @@ pub fn find_qwen3tts(app: &AppHandle) -> Option<PathBuf> {
 pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
     let engine = crate::settings::clone_engine(app);
     let qwen_selected = engine != "zipvoice";
+    let stt_engine = crate::settings::stt_engine(app);
+    let sensevoice_selected = stt_engine == "sensevoice";
     let selected_whisper = crate::settings::whisper_model(app);
     let mut out = Vec::new();
     for spec in WHISPER_MODELS {
@@ -294,11 +375,30 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             label: spec.label.to_string(),
             note: spec.note.to_string(),
             group: "语音转写".to_string(),
-            required: spec.key == selected_whisper,
+            required: !sensevoice_selected && spec.key == selected_whisper,
             installed: find_whisper_file(app, spec.file).is_some(),
-            active: spec.key == selected_whisper,
+            active: !sensevoice_selected && spec.key == selected_whisper,
         });
     }
+    out.push(ModelFileInfo {
+        id: "sensevoice".to_string(),
+        label: "SenseVoice 中文语音识别（SenseVoice-Small）".to_string(),
+        note: "model.int8.onnx + tokens.txt · 约 228MB · 中文识别更准、速度更快（转写引擎选 SenseVoice 时必需）"
+            .to_string(),
+        group: "语音转写".to_string(),
+        required: sensevoice_selected,
+        installed: find_sensevoice(app).is_some(),
+        active: sensevoice_selected,
+    });
+    out.push(ModelFileInfo {
+        id: "zh_lm".to_string(),
+        label: "中文句子纠错模型（RoBERTa 掩码语言模型）".to_string(),
+        note: "chinese-roberta-wwm-ext int8 · 约 99MB · 下载后结合整句上下文修正同音字，只做同音置换、不改写句子".to_string(),
+        group: "转写纠错".to_string(),
+        required: false,
+        installed: find_zh_lm(app).is_some(),
+        active: false,
+    });
     out.extend([
         ModelFileInfo {
             id: "qwen3tts".to_string(),
@@ -824,6 +924,120 @@ fn download_qwen3tts(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn download_sensevoice(app: &AppHandle) -> Result<(), String> {
+    let dir = models_dir(app)?.join("sensevoice");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
+    let id = "sensevoice";
+    emit_progress(
+        app,
+        id,
+        "start",
+        0,
+        "正在下载 SenseVoice 中文识别模型（约 228MB）…",
+    );
+    let parts: [(&str, u64, &str); 2] = [
+        (
+            crate::sensevoice::MODEL_FILE,
+            SENSEVOICE_MODEL_SIZE,
+            SENSEVOICE_MODEL_SHA256,
+        ),
+        (
+            crate::sensevoice::TOKENS_FILE,
+            SENSEVOICE_TOKENS_SIZE,
+            SENSEVOICE_TOKENS_SHA256,
+        ),
+    ];
+    let mut done_before = 0u64;
+    for (index, (name, size, sha)) in parts.iter().enumerate() {
+        let tmp = dir.join(format!("{name}.part"));
+        let urls: Vec<String> = SENSEVOICE_URLS
+            .iter()
+            .map(|base| format!("{base}{name}"))
+            .collect();
+        download_from_mirrors(
+            app,
+            id,
+            &urls,
+            &tmp,
+            done_before,
+            SENSEVOICE_TOTAL_DOWNLOAD,
+            name,
+        )?;
+        let check_percent = if index == 0 { 99 } else { 100 };
+        emit_progress(app, id, "progress", check_percent, &format!("正在校验 {name}…"));
+        if let Err(e) = verify_file(&tmp, *size, sha, name) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        let dest = dir.join(name);
+        if dest.exists() {
+            let _ = std::fs::remove_file(&dest);
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
+        done_before += *size;
+    }
+    emit_progress(app, id, "done", 100, "SenseVoice 模型已安装");
+    Ok(())
+}
+
+fn download_zh_lm(app: &AppHandle) -> Result<(), String> {
+    let dir = models_dir(app)?.join("zh-lm");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
+    let id = "zh_lm";
+    emit_progress(
+        app,
+        id,
+        "start",
+        0,
+        "正在下载中文句子纠错模型（约 99MB）…",
+    );
+    let parts: [(&str, &str, u64, &str); 2] = [
+        (
+            crate::zh_lm::MODEL_FILE,
+            "onnx/model_int8.onnx",
+            ZH_LM_MODEL_SIZE,
+            ZH_LM_MODEL_SHA256,
+        ),
+        (
+            crate::zh_lm::VOCAB_FILE,
+            "vocab.txt",
+            ZH_LM_VOCAB_SIZE,
+            ZH_LM_VOCAB_SHA256,
+        ),
+    ];
+    let mut done_before = 0u64;
+    for (index, (name, remote, size, sha)) in parts.iter().enumerate() {
+        let tmp = dir.join(format!("{name}.part"));
+        let urls: Vec<String> = ZH_LM_BASE_URLS
+            .iter()
+            .map(|base| format!("{base}{remote}"))
+            .collect();
+        download_from_mirrors(
+            app,
+            id,
+            &urls,
+            &tmp,
+            done_before,
+            ZH_LM_TOTAL_DOWNLOAD,
+            name,
+        )?;
+        let check_percent = if index == 0 { 99 } else { 100 };
+        emit_progress(app, id, "progress", check_percent, &format!("正在校验 {name}…"));
+        if let Err(e) = verify_file(&tmp, *size, sha, name) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        let dest = dir.join(name);
+        if dest.exists() {
+            let _ = std::fs::remove_file(&dest);
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
+        done_before += *size;
+    }
+    emit_progress(app, id, "done", 100, "中文句子纠错模型已安装");
+    Ok(())
+}
+
 fn download_piper(app: &AppHandle, _id: &str, preset_id: &str) -> Result<(), String> {
     // piper_store emits start/progress/done events under `piper:<preset_id>`.
     crate::piper::download_preset(app, preset_id).map(|_| ())
@@ -884,6 +1098,12 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     }
     if id == "zipvoice" {
         return download_zipvoice(app);
+    }
+    if id == "sensevoice" {
+        return download_sensevoice(app);
+    }
+    if id == "zh_lm" {
+        return download_zh_lm(app);
     }
     if let Some(preset_id) = id.strip_prefix("piper:") {
         return download_piper(app, id, preset_id);

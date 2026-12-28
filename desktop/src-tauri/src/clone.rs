@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::state::{find_model, transcribe_cached, AppState};
+use crate::state::{transcribe_cached, AppState};
 use crate::stt;
 
 pub use crate::zipvoice::SR;
@@ -519,11 +519,10 @@ fn transcribe_reference(
     pcm: &[f32],
     language: &str,
 ) -> Result<String, String> {
-    let model = find_model(app)?;
     let duration = pcm.len() as f64 / SR as f64;
     let pcm16 = crate::resample::resample_sinc(pcm, SR, 16000);
     state.transcribe_cancel.store(false, std::sync::atomic::Ordering::Relaxed);
-    let tr = transcribe_cached(app, state, &model, &pcm16, 16000, language, duration)?;
+    let tr = transcribe_cached(app, state, &pcm16, 16000, language, duration)?;
     let text = tr.text.trim().to_string();
     if text.is_empty() {
         return Err("未能识别参考音频中的人声，请换一段更清晰的录音".to_string());

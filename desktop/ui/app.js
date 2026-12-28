@@ -532,6 +532,26 @@ async function init() {
       patchSettings({ zh_correct: e.target.checked })
     );
   }
+  if ($("zhLmCorrect")) {
+    $("zhLmCorrect").addEventListener("change", (e) =>
+      patchSettings({ zh_lm_correct: e.target.checked })
+    );
+  }
+  if ($("recentHotwords")) {
+    $("recentHotwords").addEventListener("change", (e) =>
+      patchSettings({ recent_hotwords: e.target.checked })
+    );
+  }
+  if ($("clearRecentHotwords")) {
+    $("clearRecentHotwords").addEventListener("click", async () => {
+      try {
+        await invoke("clear_recent_hotwords");
+        setStatus("已清空最近专名", "ok");
+      } catch (e) {
+        setStatus(`清空失败: ${e}`, "error");
+      }
+    });
+  }
   if ($("listenOutput")) {
     $("listenOutput").addEventListener("change", (e) => {
       patchSettings({ listen_output: e.target.checked });
@@ -567,6 +587,50 @@ async function init() {
   $("floatingToggle").addEventListener("change", (e) =>
     patchSettings({ floating: e.target.checked })
   );
+  if ($("mobileMic")) {
+    $("mobileMic").addEventListener("change", (e) => {
+      saveMobileMic(e.target.checked);
+    });
+  }
+  if ($("mobileQrBtn")) {
+    $("mobileQrBtn").addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const pop = $("mobileQrPop");
+      if (!pop) return;
+      const opening = pop.hidden;
+      pop.hidden = !opening;
+      if (opening) await refreshMobileServer();
+    });
+    $("mobileQrClose").addEventListener("click", () => {
+      $("mobileQrPop").hidden = true;
+    });
+    document.addEventListener("click", (e) => {
+      const pop = $("mobileQrPop");
+      if (!pop || pop.hidden) return;
+      if (pop.contains(e.target) || $("mobileQrBtn").contains(e.target)) return;
+      pop.hidden = true;
+    });
+    document.addEventListener("keydown", (e) => {
+      const pop = $("mobileQrPop");
+      if (e.key === "Escape" && pop && !pop.hidden) pop.hidden = true;
+    });
+  }
+  const wireMobileCopy = (btnId, textId, label) => {
+    const btn = $(btnId);
+    if (!btn) return;
+    btn.addEventListener("click", async () => {
+      const text = ($(textId) && $(textId).textContent) || "";
+      if (!text) return;
+      try {
+        await invoke("copy_to_clipboard", { text });
+        setMobileStatus(`已复制${label}`, "ok");
+      } catch (e) {
+        setMobileStatus(String(e), "error");
+      }
+    });
+  };
+  wireMobileCopy("mobileCopyUrl", "mobileUrl", "收音链接");
+  wireMobileCopy("mobileCopyCa", "mobileCaUrl", "证书地址");
   $("outputDevice").addEventListener("change", (e) =>
     patchSettings({ output_device: e.target.value })
   );
@@ -590,6 +654,19 @@ async function init() {
       state.modelSelectionInitialized = false;
       await Promise.all([loadModelFiles(), loadVoices()]);
       setStatus(`克隆引擎已切换为 ${engine === "zipvoice" ? "ZipVoice" : "Qwen3-TTS"}`, "ok");
+    });
+  });
+  document.querySelectorAll(".stt-engine-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const engine = btn.dataset.sttEngine;
+      if ((state.settings.stt_engine || "whisper") === engine) return;
+      const ok = await patchSettings({ stt_engine: engine });
+      if (!ok) return;
+      // The required transcription model changes with the engine: re-evaluate
+      // the model checklist and default selection.
+      state.modelSelectionInitialized = false;
+      await loadModelFiles();
+      setStatus(`转写引擎已切换为 ${engine === "sensevoice" ? "SenseVoice" : "Whisper"}`, "ok");
     });
   });
   if ($("zipvoiceSpeed")) {
@@ -632,6 +709,7 @@ async function init() {
   }
 
   await loadSettings();
+  await refreshMobileServer();
   wireRefTextModal();
   // If the webview reloaded while the settings view was open, shrink back.
   invoke("set_settings_window", { open: false }).catch(() => {});

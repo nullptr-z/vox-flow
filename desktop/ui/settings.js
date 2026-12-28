@@ -147,22 +147,28 @@ function renderModelFiles() {
     row.insertBefore(check, row.firstChild);
 
     const isWhisper = (f.id || "").startsWith("whisper:");
-    if (isWhisper && f.installed && !f.active) {
+    const isSenseVoice = f.id === "sensevoice";
+    if ((isWhisper || isSenseVoice) && f.installed && !f.active) {
       row.appendChild(
         makeRowButton("使用", async () => {
-          const ok = await patchSettings({
-            whisper_model: f.id.slice("whisper:".length),
-          });
+          const patch = isWhisper
+            ? {
+                whisper_model: f.id.slice("whisper:".length),
+                stt_engine: "whisper",
+              }
+            : { stt_engine: "sensevoice" };
+          const ok = await patchSettings(patch);
           if (!ok) return;
+          state.modelSelectionInitialized = false;
           await loadModelFiles();
-          setStatus(`已切换语音识别模型：${f.label}`, "ok");
+          setStatus(`已切换语音识别：${f.label}`, "ok");
         })
       );
     }
     if (f.installed) {
       const badge = document.createElement("span");
       badge.className = "model-badge ok";
-      badge.textContent = isWhisper && f.active ? "使用中" : "已安装";
+      badge.textContent = (isWhisper || isSenseVoice) && f.active ? "使用中" : "已安装";
       row.appendChild(badge);
     } else {
       const prog = state.modelProgress[f.id];
@@ -653,6 +659,83 @@ async function removeVoiceProfile(p) {
   await renderVoiceProfiles();
 }
 
+/* ---------- phone microphone service ---------- */
+
+function setMobileStatus(message, kind = "") {
+  const el = $("mobileServerStatus");
+  if (!el) return;
+  el.textContent = message;
+  el.className = "status" + (kind ? " " + kind : "");
+}
+
+function renderMobileServer(info) {
+  const running = Boolean(info && info.running);
+  const box = $("mobileBox");
+  if (box) box.hidden = !running;
+  const qrBtn = $("mobileQrBtn");
+  if (qrBtn) qrBtn.hidden = !running;
+  if (!running) {
+    const pop = $("mobileQrPop");
+    if (pop) pop.hidden = true;
+  }
+  if (!running) return;
+  if ($("mobileUrl")) $("mobileUrl").textContent = info.url || "";
+  if ($("mobileCaUrl")) $("mobileCaUrl").textContent = info.ca_url || "";
+}
+
+async function renderMobileQr(info) {
+  const pairs = [["mobileQrUrl", info.url]];
+  for (const [elId, text] of pairs) {
+    const el = $(elId);
+    if (!el) continue;
+    if (!text || typeof invoke !== "function") {
+      el.innerHTML = "";
+      continue;
+    }
+    try {
+      const svg = await invoke("mobile_qr", { text });
+      el.innerHTML = svg || "";
+    } catch (e) {
+      console.error("生成二维码失败", e);
+      el.innerHTML = "";
+    }
+  }
+}
+
+async function refreshMobileServer() {
+  if (!invoke) return;
+  try {
+    const info = await invoke("mobile_status");
+    renderMobileServer(info);
+    if (info && info.running) await renderMobileQr(info);
+  } catch (e) {
+    setMobileStatus(String(e), "error");
+  }
+}
+
+async function saveMobileMic(enabled) {
+  const prev = { ...state.settings };
+  state.settings = { ...state.settings, mobile_mic: enabled };
+  renderSettings();
+  try {
+    const saved = await invoke("save_settings", { settings: state.settings });
+    if (saved) state.settings = { ...state.settings, ...saved };
+    renderSettings();
+    await refreshMobileServer();
+    setMobileStatus(
+      enabled ? "已开启：点主界面顶部二维码打开收音页" : "",
+      enabled ? "ok" : ""
+    );
+    return true;
+  } catch (e) {
+    state.settings = prev;
+    renderSettings();
+    await refreshMobileServer();
+    setMobileStatus(String(e), "error");
+    return false;
+  }
+}
+
 /* ---------- settings modal ---------- */
 
 const SETTINGS_TABS = {
@@ -697,6 +780,7 @@ async function openSettings() {
   setCorpusStatus("");
   setVoiceProfileStatus("");
   setProxyStatus("");
+  setMobileStatus("");
   setSettingsWindow(true);
   await loadOutputDevices();
   await loadInputDevices();
@@ -706,6 +790,7 @@ async function openSettings() {
     renderPiperSection(),
     loadCorpusStatus(),
     renderVoiceProfiles(),
+    refreshMobileServer(),
   ]);
 }
 

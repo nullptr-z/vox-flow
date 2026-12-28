@@ -1,0 +1,767 @@
+//! Context-aware Chinese homophone correction using a small local masked
+//! language model (chinese-roberta-wwm-ext, int8 ONNX, ~103MB).
+//!
+//! The deterministic rules in [`crate::correct`] only fix a handful of fixed
+//! typos and glossary terms. This stage handles the rest: each Chinese
+//! character is masked in turn and the model predicts the most probable
+//! character given the whole sentence. A replacement is applied only when
+//!   * the candidate has the same pinyin as the original (or a near syllable
+//!     like 频/屏, which additionally requires dictionary-word support),
+//!   * it forms a known jieba dictionary word with its neighbours when either
+//!     side is a word, and
+//!   * the contextual logit gain clears a conservative margin (real-word
+//!     swaps also need the candidate word to be much more frequent than the
+//!     original).
+//!
+//! The model can therefore never rewrite the sentence or invent content, only
+//! swap homophones. It runs as a local post-processing stage; the model is
+//! downloaded on demand into `<app_data_dir>/models/zh-lm/` (or the dev
+//! checkout's `models/zh-lm/`).
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use jieba_rs::Jieba;
+use ort::session::builder::AutoDevicePolicy;
+use ort::session::Session;
+use ort::value::Tensor;
+use pinyin::{Pinyin, ToPinyin};
+
+use crate::correct::Glossary;
+
+pub const MODEL_FILE: &str = "model_int8.onnx";
+pub const VOCAB_FILE: &str = "vocab.txt";
+pub const MODEL_FILES: &[&str] = &[MODEL_FILE, VOCAB_FILE];
+
+/// Maximum sentence-piece length fed to one forward pass.
+const MAX_CHUNK_CHARS: usize = 120;
+/// Number of mask groups. Characters are masked in right-to-left rounds (one
+/// in every `PASSES` positions per round), so earlier fixes become context for
+/// the remaining rounds. Keeps cost at `PASSES` forward passes per chunk
+/// while each masked character still sees all its immediate neighbours.
+const PASSES: usize = 5;
+/// Top homophone candidates inspected per character.
+const CANDIDATES_PER_POS: usize = 12;
+/// Allow near-pinyin swaps (e.g. 频/屏) in the general model stage.
+///
+/// This is deliberately conservative: near-pinyin candidates can make the
+/// MLM drift to a different word, so they need a much larger contextual gain
+/// than exact homophones. The glossary stage applies the same idea with
+/// stricter term constraints.
+const ALLOW_NEAR_PINYIN: bool = true;
+
+/// Accept a candidate that forms a known dictionary word when the original
+/// does not (e.g. 公圆 → 公园, 经里 → 经理).
+const MARGIN_NEW_WORD: f32 = 1.0;
+/// Accept a swap when both original and candidate are dictionary words
+/// (e.g. 视屏 → 视频); also requires a word-frequency gain.
+const MARGIN_REAL_WORD: f32 = 1.5;
+/// Isolated character with no dictionary-word support on either side.
+/// Kept deliberately strict because there is no dictionary evidence.
+const MARGIN_UNSUPPORTED: f32 = 7.5;
+/// Lower threshold when independent context supports the replacement: a
+/// preposition directly before a verb (`请在检查` → `请再检查`), or a candidate
+/// that completes a recently seen exact proper name. The model still has to
+/// prefer the replacement; context only relaxes an otherwise strict rule.
+const MARGIN_UNSUPPORTED_CONTEXT: f32 = 2.5;
+/// Near-pinyin swaps need a much larger contextual margin than exact
+/// homophones because they can drift to a different word.
+const MARGIN_NEAR_PINYIN: f32 = 11.0;
+/// Real-word swaps need the candidate word to be at least this many times
+/// more frequent than the original (视屏 4 → 视频 1854). Rejects 老师 → 老是.
+const REAL_WORD_FREQ_RATIO: f64 = 4.0;
+/// Never rewrite a reasonably common dictionary word into another word just
+/// because the latter is more frequent (测试用例 → 测试用力).
+const MAX_REAL_WORD_ORIGINAL_FREQ: usize = 10;
+/// Minimum jieba frequency for a word-formed replacement.
+const MIN_NEW_WORD_FREQ: usize = 10;
+
+fn is_han(ch: char) -> bool {
+    matches!(ch as u32, 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF)
+}
+
+fn pinyin_edit_distance(a: &str, b: &str) -> usize {
+    let bchars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=bchars.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1; bchars.len() + 1];
+        for (j, cb) in bchars.iter().enumerate() {
+            let cost = usize::from(ca != *cb);
+            cur[j + 1] = (prev[j + 1] + 1).min(cur[j] + 1).min(prev[j] + cost);
+        }
+        prev = cur;
+    }
+    prev[bchars.len()]
+}
+
+fn initial_of(plain: &str) -> &str {
+    let end = plain
+        .find(|c: char| matches!(c, 'a' | 'e' | 'i' | 'o' | 'u' | 'v'))
+        .unwrap_or(plain.len());
+    &plain[..end]
+}
+
+/// Tone-less near-syllable check: same initial, length differs by at most one,
+/// at most two letter edits (e.g. `pin`/`ping`, `mai`/`mian`).
+fn near_plain(a: &str, b: &str) -> bool {
+    if a == b {
+        return false;
+    }
+    if initial_of(a) != initial_of(b) {
+        return false;
+    }
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    pinyin_edit_distance(a, b) <= 2
+}
+
+fn plain_of(ch: char) -> Option<&'static str> {
+    ch.to_pinyin().map(|p: Pinyin| p.plain())
+}
+
+fn jieba() -> &'static Jieba {
+    static JIEBA: std::sync::OnceLock<Jieba> = std::sync::OnceLock::new();
+    JIEBA.get_or_init(Jieba::new)
+}
+
+pub struct Engine {
+    _env: ort::environment::Environment,
+    session: Session,
+    /// Single-character token text -> vocab id (Han chars, letters, punct).
+    char_ids: HashMap<char, i64>,
+    /// Tone-less pinyin -> Han chars with that exact syllable in the vocab.
+    exact_groups: HashMap<String, Vec<(char, i64)>>,
+    /// Tone-less pinyin -> other pinyin keys within edit distance (near).
+    near_keys: HashMap<String, Vec<String>>,
+    cls_id: i64,
+    sep_id: i64,
+    mask_id: i64,
+    unk_id: i64,
+}
+
+impl Engine {
+    pub fn load(dir: &Path) -> Result<Self, String> {
+        for name in MODEL_FILES {
+            let path = dir.join(name);
+            if !path.is_file() {
+                return Err(format!(
+                    "找不到中文纠错模型文件 {name}: {}",
+                    path.display()
+                ));
+            }
+        }
+        let threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 6))
+            .unwrap_or(4);
+        let env = crate::onnx::env()?;
+        let loaded_at = Instant::now();
+        let session = Session::builder(&env)
+            .map_err(|e| format!("创建 ONNX 会话失败: {e}"))?
+            .with_auto_device(AutoDevicePolicy::PreferCPU)
+            .map_err(|e| format!("设置 CPU 执行设备失败: {e}"))?
+            .with_intra_threads(threads)
+            .map_err(|e| format!("设置 ONNX 线程失败: {e}"))?
+            .commit_from_file(dir.join(MODEL_FILE))
+            .map_err(|e| format!("加载中文纠错模型失败: {e}"))?;
+
+        let vocab_text = std::fs::read_to_string(dir.join(VOCAB_FILE))
+            .map_err(|e| format!("读取中文纠错词表失败: {e}"))?;
+        let mut char_ids: HashMap<char, i64> = HashMap::new();
+        let mut exact_groups: HashMap<String, Vec<(char, i64)>> = HashMap::new();
+        let mut special: HashMap<&str, i64> = HashMap::new();
+        for (id, line) in vocab_text.lines().enumerate() {
+            let tok = line.trim_end_matches('\r');
+            let id = id as i64;
+            match tok {
+                "[PAD]" | "[UNK]" | "[CLS]" | "[SEP]" | "[MASK]" => {
+                    special.insert(tok, id);
+                }
+                _ => {
+                    let mut chars = tok.chars();
+                    if let (Some(c), None) = (chars.next(), chars.next()) {
+                        char_ids.insert(c, id);
+                        if is_han(c) {
+                            if let Some(p) = plain_of(c) {
+                                exact_groups.entry(p.to_string()).or_default().push((c, id));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let get_special = |name: &str| -> Result<i64, String> {
+            special
+                .get(name)
+                .copied()
+                .ok_or_else(|| format!("中文纠错词表缺少 {name}"))
+        };
+        let unk_id = get_special("[UNK]")?;
+        let cls_id = get_special("[CLS]")?;
+        let sep_id = get_special("[SEP]")?;
+        let mask_id = get_special("[MASK]")?;
+
+        let keys: Vec<String> = exact_groups.keys().cloned().collect();
+        let mut near_keys: HashMap<String, Vec<String>> = HashMap::new();
+        for a in &keys {
+            let mut list = Vec::new();
+            for b in &keys {
+                if near_plain(a, b) {
+                    list.push(b.clone());
+                }
+            }
+            near_keys.insert(a.clone(), list);
+        }
+
+        crate::diag::log(&format!(
+            "zh-lm model loaded: {:.2}s {} chars={} syllables={}",
+            loaded_at.elapsed().as_secs_f32(),
+            dir.display(),
+            char_ids.len(),
+            exact_groups.len()
+        ));
+        Ok(Self {
+            _env: env,
+            session,
+            char_ids,
+            exact_groups,
+            near_keys,
+            cls_id,
+            sep_id,
+            mask_id,
+            unk_id,
+        })
+    }
+
+    fn token_id_for(&self, ch: char) -> i64 {
+        if let Some(&id) = self.char_ids.get(&ch) {
+            return id;
+        }
+        for lc in ch.to_lowercase() {
+            if let Some(&id) = self.char_ids.get(&lc) {
+                return id;
+            }
+        }
+        self.unk_id
+    }
+
+    /// Candidate characters with the same pinyin of `ch`, plus near-pinyin
+    /// syllables (`allow_near`); near candidates are only accepted with
+    /// dictionary-word support.
+    fn candidates(&self, ch: char, allow_near: bool) -> Vec<(char, i64)> {
+        let Some(p) = plain_of(ch) else {
+            return Vec::new();
+        };
+        let mut out: Vec<(char, i64)> = Vec::new();
+        if let Some(group) = self.exact_groups.get(p) {
+            out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+        }
+        if allow_near {
+            if let Some(near) = self.near_keys.get(p) {
+                for key in near {
+                    if let Some(group) = self.exact_groups.get(key) {
+                        out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn has_alternative(&self, ch: char) -> bool {
+        let Some(p) = plain_of(ch) else {
+            return false;
+        };
+        self.near_keys.get(p).map_or(false, |k| !k.is_empty())
+            || self
+                .exact_groups
+                .get(p)
+                .map_or(false, |g| g.iter().any(|(c, _)| *c != ch))
+    }
+
+    /// Run the model with the given token ids, returning the `[1, seq, vocab]`
+    /// logits as `(seq, vocab, data)`.
+    fn forward(&mut self, ids: &[i64]) -> Result<(usize, usize, Vec<f32>), String> {
+        let seq = ids.len();
+        let shape = vec![1i64, seq as i64];
+        let input_ids = Tensor::from_array((shape.clone(), ids.to_vec()))
+            .map_err(|e| format!("构造 input_ids 失败: {e}"))?;
+        let attention_mask = Tensor::from_array((shape.clone(), vec![1i64; seq]))
+            .map_err(|e| format!("构造 attention_mask 失败: {e}"))?;
+        let token_type_ids = Tensor::from_array((shape, vec![0i64; seq]))
+            .map_err(|e| format!("构造 token_type_ids 失败: {e}"))?;
+        let out = self
+            .session
+            .run(ort::inputs![
+                "input_ids" => input_ids,
+                "attention_mask" => attention_mask,
+                "token_type_ids" => token_type_ids,
+            ])
+            .map_err(|e| format!("中文纠错模型推理失败: {e}"))?;
+        let (out_shape, logits) = out["logits"]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| format!("读取中文纠错模型输出失败: {e}"))?;
+        let frames = out_shape.get(1).copied().unwrap_or(0) as usize;
+        let vocab = out_shape.get(2).copied().unwrap_or(0) as usize;
+        if frames != seq || vocab == 0 || logits.len() < frames * vocab {
+            return Err("中文纠错模型输出尺寸异常".to_string());
+        }
+        Ok((frames, vocab, logits.to_vec()))
+    }
+
+    /// Correct pinyin-preserving homophone errors in a Chinese sentence chunk.
+    fn correct_chunk(
+        &mut self,
+        chunk: &str,
+        glossary: Option<&Glossary>,
+        recent: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String, String> {
+        let mut chars: Vec<char> = chunk.chars().collect();
+        let n = chars.len();
+        if n == 0 {
+            return Ok(chunk.to_string());
+        }
+        let protected = glossary
+            .map(|g| g.protected_chars(chunk))
+            .unwrap_or_else(|| vec![false; n]);
+
+        // Encode every non-whitespace character as one token sequentially.
+        let mut ids: Vec<i64> = vec![self.cls_id];
+        let mut seq_of_char: Vec<Option<usize>> = vec![None; n];
+        for (ci, &ch) in chars.iter().enumerate() {
+            if ch.is_whitespace() {
+                continue;
+            }
+            let id = self.token_id_for(ch);
+            seq_of_char[ci] = Some(ids.len());
+            ids.push(id);
+        }
+        ids.push(self.sep_id);
+
+        // Characters eligible for masking (right-to-left ordinal).
+        let mut maskable: Vec<usize> = Vec::new();
+        for ci in (0..n).rev() {
+            let ch = chars[ci];
+            if !is_han(ch) || protected[ci] {
+                continue;
+            }
+            let Some(sp) = seq_of_char[ci] else {
+                continue;
+            };
+            let id = self.token_id_for(ch);
+            if id == self.unk_id || ids[sp] != id || !self.has_alternative(ch) {
+                continue;
+            }
+            maskable.push(ci); // already right-to-left
+        }
+        if maskable.is_empty() {
+            return Ok(chunk.to_string());
+        }
+
+        for pass in 0..PASSES {
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return Err("已取消转写".to_string());
+            }
+            let selected: Vec<usize> = maskable
+                .iter()
+                .enumerate()
+                .filter(|(ord, _)| ord % PASSES == pass)
+                .map(|(_, &ci)| ci)
+                .collect();
+            if selected.is_empty() {
+                continue;
+            }
+            let mut masked_ids = ids.clone();
+            let mut seq_positions: Vec<usize> = Vec::with_capacity(selected.len());
+            for &ci in &selected {
+                let sp = seq_of_char[ci].ok_or("对齐失败")?;
+                masked_ids[sp] = self.mask_id;
+                seq_positions.push(sp);
+            }
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return Err("已取消转写".to_string());
+            }
+            let (_, vocab, logits) = self.forward(&masked_ids)?;
+
+            // Collect accepted replacements for this pass against the
+            // current text (already includes fixes from earlier passes).
+            let mut updates: Vec<(usize, char)> = Vec::new();
+            for (ti, &ci) in selected.iter().enumerate() {
+                let orig = chars[ci];
+                let Some(&orig_id) = self.char_ids.get(&orig) else {
+                    continue;
+                };
+                let sp = seq_positions[ti];
+                let row = &logits[sp * vocab..(sp + 1) * vocab];
+                let orig_logit = row[orig_id as usize];
+
+                let orig_pinyin = plain_of(orig);
+                let orig_support = word_support(&chars, ci, orig);
+                let mut cands = self.candidates(orig, ALLOW_NEAR_PINYIN);
+                cands.sort_by(|a, b| {
+                    row[b.1 as usize]
+                        .partial_cmp(&row[a.1 as usize])
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                for (cand, cand_id) in cands.into_iter().take(CANDIDATES_PER_POS) {
+                    let gain = row[cand_id as usize] - orig_logit;
+                    if gain <= 0.0 {
+                        continue;
+                    }
+                    let exact = orig_pinyin.is_some() && plain_of(cand) == orig_pinyin;
+                    if !exact && (!ALLOW_NEAR_PINYIN || gain < MARGIN_NEAR_PINYIN) {
+                        continue;
+                    }
+                    let cand_support = word_support(&chars, ci, cand);
+                    let accept = match (&orig_support, &cand_support) {
+                        (None, Some((cf, _))) => {
+                            *cf >= MIN_NEW_WORD_FREQ && gain >= MARGIN_NEW_WORD
+                        }
+                        (Some((of, _)), Some((cf, _))) => {
+                            gain >= MARGIN_REAL_WORD
+                                && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
+                                && *of <= MAX_REAL_WORD_ORIGINAL_FREQ
+                        }
+                        (Some(_), None) => false,
+                        (None, None) => {
+                            let next_to_protected = protected
+                                .get(ci.wrapping_sub(1))
+                                .copied()
+                                .unwrap_or(false)
+                                || protected.get(ci + 1).copied().unwrap_or(false);
+                            let pos_conflict =
+                                exact && prepositional_before_verb(&chars, ci);
+                            let recent_completion =
+                                exact && completes_recent_term(&chars, ci, cand, recent);
+                            let threshold = if pos_conflict || recent_completion {
+                                MARGIN_UNSUPPORTED_CONTEXT
+                            } else {
+                                MARGIN_UNSUPPORTED
+                            };
+                            exact && !next_to_protected && gain >= threshold
+                        }
+                    };
+                    if accept {
+                        if std::env::var_os("VOX_FLOW_ZH_LM_DEBUG").is_some() {
+                            eprintln!(
+                                "[zh-lm] {orig} -> {cand} ({} -> {}) gain={gain:.2} orig={orig_support:?} cand={cand_support:?} exact={exact}",
+                                orig_pinyin.unwrap_or("?"),
+                                plain_of(cand).unwrap_or("?"),
+                            );
+                        }
+                        updates.push((ci, cand));
+                        break;
+                    }
+                }
+            }
+
+            for (ci, cand) in updates {
+                chars[ci] = cand;
+                if let Some(sp) = seq_of_char[ci] {
+                    ids[sp] = self.token_id_for(cand);
+                }
+            }
+        }
+
+        Ok(chars.into_iter().collect())
+    }
+
+    /// Correct a whole transcribed text: split into sentence chunks and fix
+    /// pinyin-preserving homophones with sentence context. Never rewrites
+    /// unrelated text; returns the input unchanged when nothing qualifies.
+    /// Context-aware variant that also accepts recent proper names as ranking
+    /// evidence. It never adds a candidate that the model/glossary would not
+    /// already consider.
+    pub fn correct_with_recent(
+        &mut self,
+        text: &str,
+        glossary: Option<&Glossary>,
+        recent: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String, String> {
+        if text.is_empty() || !text.chars().any(is_han) {
+            return Ok(text.to_string());
+        }
+        let ranges = chunk_ranges(text);
+        let mut out = String::with_capacity(text.len());
+        for (start, end) in ranges {
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return Err("已取消转写".to_string());
+            }
+            let chunk = &text[start..end];
+            let fixed = self.correct_chunk(chunk, glossary, recent, cancel)?;
+            out.push_str(&fixed);
+        }
+        Ok(out)
+    }
+}
+
+/// Best jieba dictionary word (2–4 chars, all Han) containing position `ci`
+/// with that character replaced by `c`. Returns `(frequency, word)` of the
+/// most frequent supporting word.
+fn word_support(chars: &[char], ci: usize, c: char) -> Option<(usize, String)> {
+    let n = chars.len();
+    let mut best: Option<(usize, String)> = None;
+    for len in 2..=4usize {
+        if len > n {
+            break;
+        }
+        let min_start = ci.saturating_sub(len - 1);
+        for start in min_start..=ci {
+            let end = start + len;
+            if end > n || ci >= end {
+                continue;
+            }
+            let mut word = String::with_capacity(len * 3);
+            let mut all_han = true;
+            for k in start..end {
+                let ch = if k == ci { c } else { chars[k] };
+                if !is_han(ch) {
+                    all_han = false;
+                    break;
+                }
+                word.push(ch);
+            }
+            if !all_han || !jieba().has_word(&word) {
+                continue;
+            }
+            let freq = jieba().suggest_freq(&word);
+            if best.as_ref().map_or(true, |(f, _)| freq > *f) {
+                best = Some((freq, word));
+            }
+        }
+    }
+    best
+}
+
+/// Whether replacing `chars[ci]` with `cand` would complete a recent proper
+/// name. Used only as a ranking signal for an already-valid homophone candidate.
+fn completes_recent_term(chars: &[char], ci: usize, cand: char, recent: &[String]) -> bool {
+    if recent.is_empty() {
+        return false;
+    }
+    let mut next = chars.to_vec();
+    next[ci] = cand;
+    for term in recent {
+        let tchars: Vec<char> = term.chars().collect();
+        if tchars.len() > next.len() || tchars.is_empty() {
+            continue;
+        }
+        for start in 0..=next.len() - tchars.len() {
+            if start <= ci
+                && ci < start + tchars.len()
+                && next[start..start + tchars.len()] == tchars[..]
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether the character at `ci` is a preposition token directly followed by
+/// a verb-like token. This is a syntactic cue, not a word-specific rule.
+fn prepositional_before_verb(chars: &[char], ci: usize) -> bool {
+    let text: String = chars.iter().collect();
+    let words = jieba().cut(&text, false);
+    let mut offset = 0usize;
+    for (idx, word) in words.iter().enumerate() {
+        let len = word.word.chars().count();
+        if ci >= offset && ci < offset + len {
+            let tag = jieba()
+                .tag(word.word, false)
+                .into_iter()
+                .next()
+                .map(|t| t.tag)
+                .unwrap_or("");
+            if tag != "p" {
+                return false;
+            }
+            let next = words[idx + 1..]
+                .iter()
+                .map(|t| t.word)
+                .find(|w| !w.trim().is_empty());
+            let Some(next) = next else {
+                return false;
+            };
+            let next_tag = jieba()
+                .tag(next, false)
+                .into_iter()
+                .next()
+                .map(|t| t.tag)
+                .unwrap_or("");
+            return next_tag.starts_with('v');
+        }
+        offset += len;
+    }
+    false
+}
+
+/// Split text into sentence-sized chunks (byte ranges) so each forward pass
+/// stays short. Splits after sentence-ending punctuation or at `MAX_CHUNK_CHARS`.
+fn chunk_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start = 0usize;
+    let mut count = 0usize;
+    for (idx, ch) in text.char_indices() {
+        count += 1;
+        let end_byte = idx + ch.len_utf8();
+        let is_break = matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '\n');
+        if is_break || count >= MAX_CHUNK_CHARS {
+            ranges.push((start, end_byte));
+            start = end_byte;
+            count = 0;
+        }
+    }
+    if start < text.len() {
+        ranges.push((start, text.len()));
+    }
+    if ranges.is_empty() {
+        ranges.push((0, text.len()));
+    }
+    ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn model_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join("models/zh-lm")
+    }
+
+    #[test]
+    fn near_syllable_rules() {
+        assert!(near_plain("pin", "ping"));
+        assert!(near_plain("mai", "mian"));
+        assert!(!near_plain("shi", "si"));
+        assert!(!near_plain("gong", "yuan"));
+    }
+
+    #[test]
+    fn chunk_ranges_split_sentences() {
+        let text = "第一句。第二句！";
+        let ranges = chunk_ranges(text);
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&text[ranges[0].0..ranges[0].1], "第一句。");
+        assert_eq!(&text[ranges[1].0..ranges[1].1], "第二句！");
+    }
+
+    #[test]
+    fn word_support_uses_dictionary() {
+        let chars: Vec<char> = "我们去公圆散步".chars().collect();
+        assert!(word_support(&chars, 4, '圆').is_none());
+        let (freq, _) = word_support(&chars, 4, '园').expect("公园");
+        assert!(freq >= MIN_NEW_WORD_FREQ);
+    }
+
+    #[test]
+    fn recent_term_completion_is_only_a_hint() {
+        let chars: Vec<char> = "阿尔萨丝".chars().collect();
+        let recent = vec!["阿尔萨斯".to_string()];
+        assert!(completes_recent_term(&chars, 3, '斯', &recent));
+        assert!(!completes_recent_term(&chars, 3, '洒', &recent));
+        assert!(!completes_recent_term(&chars, 3, '斯', &[]));
+    }
+
+    #[test]
+    fn prepositional_verb_context() {
+        let chars: Vec<char> = "请在检查一遍代码".chars().collect();
+        assert!(prepositional_before_verb(&chars, 1));
+        let chars: Vec<char> = "这个接口用鉴权".chars().collect();
+        assert!(!prepositional_before_verb(&chars, 5));
+        let chars: Vec<char> = "我在写代码".chars().collect();
+        assert!(prepositional_before_verb(&chars, 1));
+    }
+
+    #[test]
+    fn corrects_homophones_local() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            eprintln!("skip: zh-lm model missing");
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+        let cases = [
+            ("今天天气很好，我们去公圆散步。", "今天天气很好，我们去公园散步。"),
+            ("我们明天要开一个视屏会议。", "我们明天要开一个视频会议。"),
+            ("他的成绩很好，老师经常表杨他。", "他的成绩很好，老师经常表扬他。"),
+            ("这个问题的答案很明现。", "这个问题的答案很明显。"),
+            ("请把文件发给我，我在线等。", "请把文件发给我，我在线等。"),
+            ("请在检查一遍代码", "请再检查一遍代码"),
+            ("请在核对一下数据", "请在核对一下数据"),
+            ("请把文件在发一遍，我刚才没收到", "请把文件再发一遍，我刚才没收到"),
+            ("我在吃饭", "我在吃饭"),
+            ("我在写代码", "我在写代码"),
+            ("他在学习中文", "他在学习中文"),
+            ("这个 API 返回 200 状态码", "这个 API 返回 200 状态码"),
+            ("这个接口用 OAuth2 鉴权", "这个接口用 OAuth2 鉴权"),
+            ("我今天要去公司开会，不要迟道。", "我今天要去公司开会，不要迟到。"),
+            ("今年的产量比去年增张了百分之十。", "今年的产量比去年增长了百分之十。"),
+            ("他每天早上都去操厂锻炼身体。", "他每天早上都去操场锻炼身体。"),
+            ("请把这份报告发给经里。", "请把这份报告发给经理。"),
+            ("今天天气很好，我们去公园散步。", "今天天气很好，我们去公园散步。"),
+            ("这个项目的进度比计划提前了两天。", "这个项目的进度比计划提前了两天。"),
+            ("这本书的价格有点贵，但是内容很实用。", "这本书的价格有点贵，但是内容很实用。"),
+            ("会议定在明天下午三点，请大家准时参加。", "会议定在明天下午三点，请大家准时参加。"),
+            ("这款软件的界面很友好，功能也很实用。", "这款软件的界面很友好，功能也很实用。"),
+            ("我们下周去北京出差，顺便看一下老朋友。", "我们下周去北京出差，顺便看一下老朋友。"),
+        ];
+        let mut mismatches: Vec<(String, String, String)> = Vec::new();
+        for (input, expected) in cases {
+            let t0 = Instant::now();
+            let got = engine.correct_with_recent(input, None, &[], None).expect("correct");
+            println!(
+                "{:.2}s: {} -> {} (expect {})",
+                t0.elapsed().as_secs_f32(),
+                input,
+                got,
+                expected
+            );
+            if got != expected {
+                mismatches.push((input.to_string(), got, expected.to_string()));
+            }
+        }
+        assert!(mismatches.is_empty(), "mismatches: {mismatches:?}");
+    }
+
+    #[test]
+    fn protects_exact_wow_terms_from_model_edits() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+        let glossary = Glossary::new([
+            "纳克萨玛斯",
+            "格鲁尔",
+            "祖阿曼",
+            "奥妮克希亚",
+            "玛拉顿",
+            "嗜血",
+            "经典旧世",
+        ]);
+        let text = "我们打纳克萨玛斯，格鲁尔在祖阿曼，奥妮克希亚和玛拉顿开嗜血，经典旧世";
+        let got = engine.correct_with_recent(text, Some(&glossary), &[], None).expect("correct");
+        assert_eq!(got, text);
+    }
+
+    #[test]
+    fn protects_glossary_terms_local() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+        let glossary = Glossary::new(["霜之哀伤", "灰烬使者"]);
+        let text = "我拿到了霜之哀伤和灰烬使者。";
+        let got = engine.correct_with_recent(text, Some(&glossary), &[], None).expect("correct");
+        assert_eq!(got, text);
+    }
+}

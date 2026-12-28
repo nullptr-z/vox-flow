@@ -11,3 +11,10 @@ output/
 samples/*.aiff
 
 .DS_Store
+
+# Eval comparison baseline is local state
+spaces/eval/results.prev.json
+
+# Python bytecode caches
+__pycache__/
+*.pyc

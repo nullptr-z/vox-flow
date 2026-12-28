@@ -710,7 +710,7 @@ kbd.capturing {
   display: none;
 }
 
-/* Cloning engine toggle */
+/* Clone / STT engine toggles */
 .engine-toggle {
   display: flex;
   background: #eceef6;
@@ -719,7 +719,8 @@ kbd.capturing {
   gap: 2px;
 }
 
-.engine-btn {
+.engine-btn,
+.stt-engine-btn {
   border: none;
   background: transparent;
   color: var(--muted);
@@ -733,11 +734,13 @@ kbd.capturing {
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
-.engine-btn:hover {
+.engine-btn:hover,
+.stt-engine-btn:hover {
   color: var(--text);
 }
 
-.engine-btn.active {
+.engine-btn.active,
+.stt-engine-btn.active {
   background: var(--card);
   color: var(--accent);
   box-shadow: 0 1px 3px rgba(27, 29, 42, 0.1);
@@ -885,4 +888,28 @@ kbd.capturing {
 #hotwordPackList .switch {
   transform: scale(0.9);
   transform-origin: right center;
+}
+
+/* Phone microphone service */
+.mobile-box {
+  margin-top: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+.mobile-url {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  color: var(--text);
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.mobile-box .status {
+  margin-top: 6px;
 }

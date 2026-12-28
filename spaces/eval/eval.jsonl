@@ -1,0 +1,800 @@
+{"id": 1, "category": "同音字替换错误", "asr_raw": "我们因该在明天之前完成", "corrected": "我们应该在明天之前完成", "expected": "A"}
+{"id": 2, "category": "同音字替换错误", "asr_raw": "这个方案在座一下讨论", "corrected": "这个方案再坐一下讨论", "expected": "C"}
+{"id": 3, "category": "同音字替换错误", "asr_raw": "他以经离开了公司", "corrected": "他已经离开了公司", "expected": "A"}
+{"id": 4, "category": "同音字替换错误", "asr_raw": "请你把文件在发一遍", "corrected": "请你把文件再发一遍", "expected": "A"}
+{"id": 5, "category": "同音字替换错误", "asr_raw": "我们需要进一步沟通", "corrected": "我们需要进一步沟通", "expected": "A"}
+{"id": 6, "category": "同音字替换错误", "asr_raw": "这个问题在本质上不同", "corrected": "这个问题再本质上不同", "expected": "C"}
+{"id": 7, "category": "同音字替换错误", "asr_raw": "他的建议非常中肯", "corrected": "他的建议非常中肯", "expected": "A"}
+{"id": 8, "category": "同音字替换错误", "asr_raw": "会议在三点开始", "corrected": "会议再三点开始", "expected": "C"}
+{"id": 9, "category": "同音字替换错误", "asr_raw": "请确认一下这个细节", "corrected": "请确认一下这个细节", "expected": "A"}
+{"id": 10, "category": "同音字替换错误", "asr_raw": "我们要避免再次犯错", "corrected": "我们要避免再次犯错", "expected": "A"}
+{"id": 11, "category": "同音字替换错误", "asr_raw": "这个功能需要重新设计", "corrected": "这个功能需要从新设计", "expected": "C"}
+{"id": 12, "category": "同音字替换错误", "asr_raw": "他说的很有道理", "corrected": "他说的很有道理", "expected": "A"}
+{"id": 13, "category": "同音字替换错误", "asr_raw": "请在检查一遍代码", "corrected": "请再检查一遍代码", "expected": "A"}
+{"id": 14, "category": "同音字替换错误", "asr_raw": "这个问题已经解决了", "corrected": "这个问题以经解决了", "expected": "C"}
+{"id": 15, "category": "同音字替换错误", "asr_raw": "我们必须要坚持下去", "corrected": "我们必须要坚持下去", "expected": "A"}
+{"id": 16, "category": "同音字替换错误", "asr_raw": "他的表现非常出色", "corrected": "他的表现非常出色", "expected": "A"}
+{"id": 17, "category": "同音字替换错误", "asr_raw": "请在明天之前回复", "corrected": "请在明天之前回复", "expected": "A"}
+{"id": 18, "category": "同音字替换错误", "asr_raw": "这个项目由他负责", "corrected": "这个项目有他负责", "expected": "C"}
+{"id": 19, "category": "同音字替换错误", "asr_raw": "我们需要更多的数据", "corrected": "我们需要更多的数据", "expected": "A"}
+{"id": 20, "category": "同音字替换错误", "asr_raw": "他正在处理这个问题", "corrected": "他正再处理这个问题", "expected": "C"}
+{"id": 21, "category": "同音字替换错误", "asr_raw": "这个方案可行性很高", "corrected": "这个方案可行性很高", "expected": "A"}
+{"id": 22, "category": "同音字替换错误", "asr_raw": "请在确认后提交", "corrected": "请再确认后提交", "expected": "C"}
+{"id": 23, "category": "同音字替换错误", "asr_raw": "我们必须保证质量", "corrected": "我们必须保证质量", "expected": "A"}
+{"id": 24, "category": "同音字替换错误", "asr_raw": "他已经在路上了", "corrected": "他已经在路上了", "expected": "A"}
+{"id": 25, "category": "同音字替换错误", "asr_raw": "这个错误需要修正", "corrected": "这个错误需要休正", "expected": "C"}
+{"id": 26, "category": "同音字替换错误", "asr_raw": "我们需要重新评估", "corrected": "我们需要重新评估", "expected": "A"}
+{"id": 27, "category": "同音字替换错误", "asr_raw": "请在核对一下数据", "corrected": "请再核对一下数据", "expected": "A"}
+{"id": 28, "category": "同音字替换错误", "asr_raw": "他的意见很重要", "corrected": "他的意见很重要", "expected": "A"}
+{"id": 29, "category": "同音字替换错误", "asr_raw": "这个问题需要认真对待", "corrected": "这个问题需要认真对待", "expected": "A"}
+{"id": 30, "category": "同音字替换错误", "asr_raw": "我们将在下周发布", "corrected": "我们将再下周发布", "expected": "C"}
+{"id": 31, "category": "同音字替换错误", "asr_raw": "这个方案已经确定", "corrected": "这个方案以经确定", "expected": "C"}
+{"id": 32, "category": "同音字替换错误", "asr_raw": "请把报告发给我", "corrected": "请把报告发给我", "expected": "A"}
+{"id": 33, "category": "同音字替换错误", "asr_raw": "他正在开会", "corrected": "他正再开会", "expected": "C"}
+{"id": 34, "category": "同音字替换错误", "asr_raw": "我们需要更多时间", "corrected": "我们需要更多时间", "expected": "A"}
+{"id": 35, "category": "同音字替换错误", "asr_raw": "这个功能很实用", "corrected": "这个功能很实用", "expected": "A"}
+{"id": 36, "category": "同音字替换错误", "asr_raw": "请在明天上午十点前提交", "corrected": "请在明天上午十点前提交", "expected": "A"}
+{"id": 37, "category": "同音字替换错误", "asr_raw": "他的工作态度很好", "corrected": "他的工作态度很好", "expected": "A"}
+{"id": 38, "category": "同音字替换错误", "asr_raw": "这个问题需要尽快解决", "corrected": "这个问题需要尽快解决", "expected": "A"}
+{"id": 39, "category": "同音字替换错误", "asr_raw": "我们必须要做好准备", "corrected": "我们必须要做好准备", "expected": "A"}
+{"id": 40, "category": "同音字替换错误", "asr_raw": "这个方案值得推广", "corrected": "这个方案值得推广", "expected": "A"}
+{"id": 41, "category": "热词保护失效", "asr_raw": "我们用 k八s 部署服务", "corrected": "我们用 k8s 部署服务", "expected": "A"}
+{"id": 42, "category": "热词保护失效", "asr_raw": "这个接口返回 JSON 格式", "corrected": "这个接口返回 JSON 格式", "expected": "A"}
+{"id": 43, "category": "热词保护失效", "asr_raw": "请检查一下 Docker 容器", "corrected": "请检查一下 Docker 容器", "expected": "A"}
+{"id": 44, "category": "热词保护失效", "asr_raw": "数据库用的是 MySQL", "corrected": "数据库用的是 MySQL", "expected": "A"}
+{"id": 45, "category": "热词保护失效", "asr_raw": "这个模块依赖 Redis", "corrected": "这个模块依赖 Redis", "expected": "A"}
+{"id": 46, "category": "热词保护失效", "asr_raw": "请配置 Nginx 反向代理", "corrected": "请配置 Nginx 反向代理", "expected": "A"}
+{"id": 47, "category": "热词保护失效", "asr_raw": "我们用 Kafka 做消息队列", "corrected": "我们用 Kafka 做消息队列", "expected": "A"}
+{"id": 48, "category": "热词保护失效", "asr_raw": "这个 API 需要鉴权", "corrected": "这个 API 需要鉴权", "expected": "A"}
+{"id": 49, "category": "热词保护失效", "asr_raw": "请检查一下 Git 分支", "corrected": "请检查一下 Git 分支", "expected": "A"}
+{"id": 50, "category": "热词保护失效", "asr_raw": "部署到 Kubernetes 集群", "corrected": "部署到 Kubernetes 集群", "expected": "A"}
+{"id": 51, "category": "热词保护失效", "asr_raw": "这个字段是 UUID", "corrected": "这个字段是 UUID", "expected": "A"}
+{"id": 52, "category": "热词保护失效", "asr_raw": "请用 Postman 测试", "corrected": "请用 Postman 测试", "expected": "A"}
+{"id": 53, "category": "热词保护失效", "asr_raw": "这个服务用 gRPC 通信", "corrected": "这个服务用 gRPC 通信", "expected": "A"}
+{"id": 54, "category": "热词保护失效", "asr_raw": "请检查 MQTT 连接", "corrected": "请检查 MQTT 连接", "expected": "A"}
+{"id": 55, "category": "热词保护失效", "asr_raw": "这个配置在 .env 文件里", "corrected": "这个配置在 .env 文件里", "expected": "A"}
+{"id": 56, "category": "热词保护失效", "asr_raw": "请确认 OAuth 流程", "corrected": "请确认 OAuth 流程", "expected": "A"}
+{"id": 57, "category": "热词保护失效", "asr_raw": "我们用 Prometheus 监控", "corrected": "我们用 Prometheus 监控", "expected": "A"}
+{"id": 58, "category": "热词保护失效", "asr_raw": "这个接口用 RESTful 风格", "corrected": "这个接口用 RESTful 风格", "expected": "A"}
+{"id": 59, "category": "热词保护失效", "asr_raw": "请检查 WebSocket 连接", "corrected": "请检查 WebSocket 连接", "expected": "A"}
+{"id": 60, "category": "热词保护失效", "asr_raw": "这个表用 MongoDB 存储", "corrected": "这个表用 MongoDB 存储", "expected": "A"}
+{"id": 61, "category": "热词保护失效", "asr_raw": "请配置 CI/CD 流水线", "corrected": "请配置 CI/CD 流水线", "expected": "A"}
+{"id": 62, "category": "热词保护失效", "asr_raw": "这个任务用 Cron 调度", "corrected": "这个任务用 Cron 调度", "expected": "A"}
+{"id": 63, "category": "热词保护失效", "asr_raw": "请检查 TLS 证书", "corrected": "请检查 TLS 证书", "expected": "A"}
+{"id": 64, "category": "热词保护失效", "asr_raw": "这个服务用 GraphQL 查询", "corrected": "这个服务用 GraphQL 查询", "expected": "A"}
+{"id": 65, "category": "热词保护失效", "asr_raw": "请确认 JWT 过期时间", "corrected": "请确认 JWT 过期时间", "expected": "A"}
+{"id": 66, "category": "热词保护失效", "asr_raw": "这个模块用 RabbitMQ", "corrected": "这个模块用 RabbitMQ", "expected": "A"}
+{"id": 67, "category": "热词保护失效", "asr_raw": "请检查 Elasticsearch 索引", "corrected": "请检查 Elasticsearch 索引", "expected": "A"}
+{"id": 68, "category": "热词保护失效", "asr_raw": "这个配置用 YAML 编写", "corrected": "这个配置用 YAML 编写", "expected": "A"}
+{"id": 69, "category": "热词保护失效", "asr_raw": "请确认 SSH 密钥", "corrected": "请确认 SSH 密钥", "expected": "A"}
+{"id": 70, "category": "热词保护失效", "asr_raw": "这个接口返回 Protobuf", "corrected": "这个接口返回 Protobuf", "expected": "A"}
+{"id": 71, "category": "同音替换后语法崩坏", "asr_raw": "他正在做一个重要的决定", "corrected": "他正再做一各重要的决定", "expected": "C"}
+{"id": 72, "category": "同音替换后语法崩坏", "asr_raw": "我们需要把这个问题解决掉", "corrected": "我们需要把这个问题解决掉", "expected": "A"}
+{"id": 73, "category": "同音替换后语法崩坏", "asr_raw": "这个方案的实施难度很大", "corrected": "这个方案的实施难度很大", "expected": "A"}
+{"id": 74, "category": "同音替换后语法崩坏", "asr_raw": "请在明天之前给我答复", "corrected": "请在明天之前给我答复", "expected": "A"}
+{"id": 75, "category": "同音替换后语法崩坏", "asr_raw": "他的发言引起了广泛讨论", "corrected": "他的发言引起了广泛讨论", "expected": "A"}
+{"id": 76, "category": "同音替换后语法崩坏", "asr_raw": "这个问题需要我们共同面对", "corrected": "这个问题需要我们共同面对", "expected": "A"}
+{"id": 77, "category": "同音替换后语法崩坏", "asr_raw": "他正在准备明天的会议", "corrected": "他正再准备明天的会议", "expected": "C"}
+{"id": 78, "category": "同音替换后语法崩坏", "asr_raw": "这个项目的进度需要加快", "corrected": "这个项目的进度需要加快", "expected": "A"}
+{"id": 79, "category": "同音替换后语法崩坏", "asr_raw": "请确认一下这个方案的细节", "corrected": "请确认一下这个方案的细节", "expected": "A"}
+{"id": 80, "category": "同音替换后语法崩坏", "asr_raw": "他的工作表现得到了认可", "corrected": "他的工作表现得到了认可", "expected": "A"}
+{"id": 81, "category": "同音替换后语法崩坏", "asr_raw": "我们需要重新审视这个决定", "corrected": "我们需要从新审视这个决定", "expected": "C"}
+{"id": 82, "category": "同音替换后语法崩坏", "asr_raw": "这个问题已经得到了解决", "corrected": "这个问题以经得到了解决", "expected": "C"}
+{"id": 83, "category": "同音替换后语法崩坏", "asr_raw": "他正在处理这个紧急问题", "corrected": "他正再处理这个紧急问题", "expected": "C"}
+{"id": 84, "category": "同音替换后语法崩坏", "asr_raw": "请在明天上午之前提交报告", "corrected": "请在明天上午之前提交报告", "expected": "A"}
+{"id": 85, "category": "同音替换后语法崩坏", "asr_raw": "这个方案的成本需要重新核算", "corrected": "这个方案的成本需要重新核算", "expected": "A"}
+{"id": 86, "category": "同音替换后语法崩坏", "asr_raw": "他的建议值得我们认真考虑", "corrected": "他的建议值得我们认真考虑", "expected": "A"}
+{"id": 87, "category": "同音替换后语法崩坏", "asr_raw": "我们需要在周三之前完成", "corrected": "我们需要在周三之前完成", "expected": "A"}
+{"id": 88, "category": "同音替换后语法崩坏", "asr_raw": "这个问题的影响范围很大", "corrected": "这个问题的影响范围很大", "expected": "A"}
+{"id": 89, "category": "同音替换后语法崩坏", "asr_raw": "他正在和客户沟通需求", "corrected": "他正再和客户沟通需求", "expected": "C"}
+{"id": 90, "category": "同音替换后语法崩坏", "asr_raw": "请在确认无误后签字", "corrected": "请再确认无误后签字", "expected": "C"}
+{"id": 91, "category": "同音替换后语法崩坏", "asr_raw": "这个功能的实现需要时间", "corrected": "这个功能的实现需要时间", "expected": "A"}
+{"id": 92, "category": "同音替换后语法崩坏", "asr_raw": "他的态度非常认真", "corrected": "他的态度非常认真", "expected": "A"}
+{"id": 93, "category": "同音替换后语法崩坏", "asr_raw": "我们需要更多的测试用例", "corrected": "我们需要更多的测试用例", "expected": "A"}
+{"id": 94, "category": "同音替换后语法崩坏", "asr_raw": "这个问题需要从根源解决", "corrected": "这个问题需要从根源解决", "expected": "A"}
+{"id": 95, "category": "同音替换后语法崩坏", "asr_raw": "他正在整理会议纪要", "corrected": "他正再整理会议纪要", "expected": "C"}
+{"id": 96, "category": "同音替换后语法崩坏", "asr_raw": "请在周五之前完成评审", "corrected": "请在周五之前完成评审", "expected": "A"}
+{"id": 97, "category": "同音替换后语法崩坏", "asr_raw": "这个方案的实施需要资源", "corrected": "这个方案的实施需要资源", "expected": "A"}
+{"id": 98, "category": "同音替换后语法崩坏", "asr_raw": "他的工作得到了领导的肯定", "corrected": "他的工作得到了领导的肯定", "expected": "A"}
+{"id": 99, "category": "同音替换后语法崩坏", "asr_raw": "我们需要重新制定计划", "corrected": "我们需要从新制定计划", "expected": "C"}
+{"id": 100, "category": "同音替换后语法崩坏", "asr_raw": "这个问题已经上报了", "corrected": "这个问题以经上报了", "expected": "C"}
+{"id": 101, "category": "中英混合与数字", "asr_raw": "这个 API 返回 200 状态码", "corrected": "这个 API 返回 200 状态码", "expected": "A"}
+{"id": 102, "category": "中英混合与数字", "asr_raw": "请检查 v2.3 版本的兼容性", "corrected": "请检查 v2.3 版本的兼容性", "expected": "A"}
+{"id": 103, "category": "中英混合与数字", "asr_raw": "这个任务需要 3 天完成", "corrected": "这个任务需要 3 天完成", "expected": "A"}
+{"id": 104, "category": "中英混合与数字", "asr_raw": "请把 CPU 使用率降到 50%", "corrected": "请把 CPU 使用率降到 50%", "expected": "A"}
+{"id": 105, "category": "中英混合与数字", "asr_raw": "这个接口用 HTTPS 协议", "corrected": "这个接口用 HTTPS 协议", "expected": "A"}
+{"id": 106, "category": "中英混合与数字", "asr_raw": "请确认 2024 年的预算", "corrected": "请确认 2024 年的预算", "expected": "A"}
+{"id": 107, "category": "中英混合与数字", "asr_raw": "这个服务部署在 AWS 上", "corrected": "这个服务部署在 AWS 上", "expected": "A"}
+{"id": 108, "category": "中英混合与数字", "asr_raw": "请检查 SQL 语句的性能", "corrected": "请检查 SQL 语句的性能", "expected": "A"}
+{"id": 109, "category": "中英混合与数字", "asr_raw": "这个模块用 Python 编写", "corrected": "这个模块用 Python 编写", "expected": "A"}
+{"id": 110, "category": "中英混合与数字", "asr_raw": "请确认 IP 地址是否正确", "corrected": "请确认 IP 地址是否正确", "expected": "A"}
+{"id": 111, "category": "中英混合与数字", "asr_raw": "这个任务用 Jenkins 构建", "corrected": "这个任务用 Jenkins 构建", "expected": "A"}
+{"id": 112, "category": "中英混合与数字", "asr_raw": "请检查 TCP 连接状态", "corrected": "请检查 TCP 连接状态", "expected": "A"}
+{"id": 113, "category": "中英混合与数字", "asr_raw": "这个接口返回 404 错误", "corrected": "这个接口返回 404 错误", "expected": "A"}
+{"id": 114, "category": "中英混合与数字", "asr_raw": "请把内存占用降到 2GB", "corrected": "请把内存占用降到 2GB", "expected": "A"}
+{"id": 115, "category": "中英混合与数字", "asr_raw": "这个服务用 Nginx 负载均衡", "corrected": "这个服务用 Nginx 负载均衡", "expected": "A"}
+{"id": 116, "category": "中英混合与数字", "asr_raw": "请确认端口 8080 是否开放", "corrected": "请确认端口 8080 是否开放", "expected": "A"}
+{"id": 117, "category": "中英混合与数字", "asr_raw": "这个模块用 Go 语言重写", "corrected": "这个模块用 Go 语言重写", "expected": "A"}
+{"id": 118, "category": "中英混合与数字", "asr_raw": "请检查 DNS 解析是否正常", "corrected": "请检查 DNS 解析是否正常", "expected": "A"}
+{"id": 119, "category": "中英混合与数字", "asr_raw": "这个任务用 Airflow 调度", "corrected": "这个任务用 Airflow 调度", "expected": "A"}
+{"id": 120, "category": "中英混合与数字", "asr_raw": "请把延迟降到 100ms 以下", "corrected": "请把延迟降到 100ms 以下", "expected": "A"}
+{"id": 121, "category": "中英混合与数字", "asr_raw": "这个接口用 OAuth2 鉴权", "corrected": "这个接口用 OAuth2 鉴权", "expected": "A"}
+{"id": 122, "category": "中英混合与数字", "asr_raw": "请确认 SSL 证书是否过期", "corrected": "请确认 SSL 证书是否过期", "expected": "A"}
+{"id": 123, "category": "中英混合与数字", "asr_raw": "这个服务用 Docker 容器化", "corrected": "这个服务用 Docker 容器化", "expected": "A"}
+{"id": 124, "category": "中英混合与数字", "asr_raw": "请检查 CDN 缓存是否生效", "corrected": "请检查 CDN 缓存是否生效", "expected": "A"}
+{"id": 125, "category": "中英混合与数字", "asr_raw": "这个任务用 Spark 处理", "corrected": "这个任务用 Spark 处理", "expected": "A"}
+{"id": 126, "category": "中英混合与数字", "asr_raw": "请确认 Web 服务是否启动", "corrected": "请确认 Web 服务是否启动", "expected": "A"}
+{"id": 127, "category": "中英混合与数字", "asr_raw": "这个模块用 TypeScript 编写", "corrected": "这个模块用 TypeScript 编写", "expected": "A"}
+{"id": 128, "category": "中英混合与数字", "asr_raw": "请检查日志级别是否为 ERROR", "corrected": "请检查日志级别是否为 ERROR", "expected": "A"}
+{"id": 129, "category": "中英混合与数字", "asr_raw": "这个接口用 GraphQL 实现", "corrected": "这个接口用 GraphQL 实现", "expected": "A"}
+{"id": 130, "category": "中英混合与数字", "asr_raw": "请把吞吐量提升到 1000 QPS", "corrected": "请把吞吐量提升到 1000 QPS", "expected": "A"}
+{"id": 131, "category": "口语化转写与书面化冲突", "asr_raw": "那个啥我们明天再说吧", "corrected": "那个啥我们明天再说吧", "expected": "A"}
+{"id": 132, "category": "口语化转写与书面化冲突", "asr_raw": "就是说这个事情吧得赶紧办", "corrected": "就是说这个事情吧得赶紧办", "expected": "A"}
+{"id": 133, "category": "口语化转写与书面化冲突", "asr_raw": "然后呢我们再讨论一下细节", "corrected": "然后呢我们再讨论一下细节", "expected": "A"}
+{"id": 134, "category": "口语化转写与书面化冲突", "asr_raw": "那个我觉得这个方案还行", "corrected": "那个我觉得这个方案还行", "expected": "A"}
+{"id": 135, "category": "口语化转写与书面化冲突", "asr_raw": "嗯对就是这样", "corrected": "嗯对就是这样", "expected": "A"}
+{"id": 136, "category": "口语化转写与书面化冲突", "asr_raw": "就是说我们需要更多时间", "corrected": "就是说我们需要更多时间", "expected": "A"}
+{"id": 137, "category": "口语化转写与书面化冲突", "asr_raw": "那个什么来着", "corrected": "那个什么来着", "expected": "A"}
+{"id": 138, "category": "口语化转写与书面化冲突", "asr_raw": "然后然后我们继续", "corrected": "然后然后我们继续", "expected": "A"}
+{"id": 139, "category": "口语化转写与书面化冲突", "asr_raw": "这个这个我需要确认一下", "corrected": "这个这个我需要确认一下", "expected": "A"}
+{"id": 140, "category": "口语化转写与书面化冲突", "asr_raw": "就是那个明天开会的事", "corrected": "就是那个明天开会的事", "expected": "A"}
+{"id": 141, "category": "口语化转写与书面化冲突", "asr_raw": "那个啥我忘了", "corrected": "那个啥我忘了", "expected": "A"}
+{"id": 142, "category": "口语化转写与书面化冲突", "asr_raw": "嗯嗯好的没问题", "corrected": "嗯嗯好的没问题", "expected": "A"}
+{"id": 143, "category": "口语化转写与书面化冲突", "asr_raw": "就是说这个事情得抓紧", "corrected": "就是说这个事情得抓紧", "expected": "A"}
+{"id": 144, "category": "口语化转写与书面化冲突", "asr_raw": "然后呢我们再看情况", "corrected": "然后呢我们再看情况", "expected": "A"}
+{"id": 145, "category": "口语化转写与书面化冲突", "asr_raw": "那个我觉得可以试试", "corrected": "那个我觉得可以试试", "expected": "A"}
+{"id": 146, "category": "口语化转写与书面化冲突", "asr_raw": "嗯这个我需要想想", "corrected": "嗯这个我需要想想", "expected": "A"}
+{"id": 147, "category": "口语化转写与书面化冲突", "asr_raw": "就是说咱们得加把劲", "corrected": "就是说咱们得加把劲", "expected": "A"}
+{"id": 148, "category": "口语化转写与书面化冲突", "asr_raw": "那个什么来着我想想", "corrected": "那个什么来着我想想", "expected": "A"}
+{"id": 149, "category": "口语化转写与书面化冲突", "asr_raw": "然后然后就这样吧", "corrected": "然后然后就这样吧", "expected": "A"}
+{"id": 150, "category": "口语化转写与书面化冲突", "asr_raw": "这个这个再说吧", "corrected": "这个这个再说吧", "expected": "A"}
+{"id": 151, "category": "口语化转写与书面化冲突", "asr_raw": "就是那个我昨天说的那事", "corrected": "就是那个我昨天说的那事", "expected": "A"}
+{"id": 152, "category": "口语化转写与书面化冲突", "asr_raw": "那个啥你帮我看看", "corrected": "那个啥你帮我看看", "expected": "A"}
+{"id": 153, "category": "口语化转写与书面化冲突", "asr_raw": "嗯好的我知道了", "corrected": "嗯好的我知道了", "expected": "A"}
+{"id": 154, "category": "口语化转写与书面化冲突", "asr_raw": "就是说这个得慢慢来", "corrected": "就是说这个得慢慢来", "expected": "A"}
+{"id": 155, "category": "口语化转写与书面化冲突", "asr_raw": "然后呢我们再商量商量", "corrected": "然后呢我们再商量商量", "expected": "A"}
+{"id": 156, "category": "口语化转写与书面化冲突", "asr_raw": "那个我觉得没问题", "corrected": "那个我觉得没问题", "expected": "A"}
+{"id": 157, "category": "口语化转写与书面化冲突", "asr_raw": "嗯这个我得确认一下", "corrected": "嗯这个我得确认一下", "expected": "A"}
+{"id": 158, "category": "口语化转写与书面化冲突", "asr_raw": "就是说咱们明天见", "corrected": "就是说咱们明天见", "expected": "A"}
+{"id": 159, "category": "口语化转写与书面化冲突", "asr_raw": "那个什么来着对的对的", "corrected": "那个什么来着对的对的", "expected": "A"}
+{"id": 160, "category": "口语化转写与书面化冲突", "asr_raw": "然后然后我们开始吧", "corrected": "然后然后我们开始吧", "expected": "A"}
+{"id": 161, "category": "长句上下文依赖", "asr_raw": "我们计划在下周一发布新版本，在此之前需要完成所有测试", "corrected": "我们计划在下周一发布新版本，在此之前需要完成所有测试", "expected": "A"}
+{"id": 162, "category": "长句上下文依赖", "asr_raw": "这个问题的根本原因在于配置错误，而不是代码逻辑", "corrected": "这个问题的根本原因在于配置错误，而不是代码逻辑", "expected": "A"}
+{"id": 163, "category": "长句上下文依赖", "asr_raw": "他昨天在会上提出的方案，今天需要重新评估", "corrected": "他昨天在会上提出的方案，今天需要重新评估", "expected": "A"}
+{"id": 164, "category": "长句上下文依赖", "asr_raw": "请把这份报告发给张三和李四，让他们确认后再提交", "corrected": "请把这份报告发给张三和李四，让他们确认后再提交", "expected": "A"}
+{"id": 165, "category": "长句上下文依赖", "asr_raw": "我们需要在周三之前完成开发，周四进行测试，周五上线", "corrected": "我们需要在周三之前完成开发，周四进行测试，周五上线", "expected": "A"}
+{"id": 166, "category": "长句上下文依赖", "asr_raw": "这个功能虽然已经实现，但是性能还需要优化", "corrected": "这个功能虽然已经实现，但是性能还需要优化", "expected": "A"}
+{"id": 167, "category": "长句上下文依赖", "asr_raw": "他说的那个问题我昨天也遇到了", "corrected": "他说的那个问题我昨天也遇到了", "expected": "A"}
+{"id": 168, "category": "长句上下文依赖", "asr_raw": "请确认一下这个接口的返回值是否符合预期", "corrected": "请确认一下这个接口的返回值是否符合预期", "expected": "A"}
+{"id": 169, "category": "长句上下文依赖", "asr_raw": "如果明天天气不好，我们就改到下周再开会", "corrected": "如果明天天气不好，我们就改到下周再开会", "expected": "A"}
+{"id": 170, "category": "长句上下文依赖", "asr_raw": "这个方案的实施需要三个部门的配合", "corrected": "这个方案的实施需要三个部门的配合", "expected": "A"}
+{"id": 171, "category": "长句上下文依赖", "asr_raw": "他正在整理会议纪要，整理完后会发给大家", "corrected": "他正再整理会议纪要，整理完后会发给大家", "expected": "C"}
+{"id": 172, "category": "长句上下文依赖", "asr_raw": "请在明天之前把报告发给我，我需要在会上用", "corrected": "请在明天之前把报告发给我，我需要在会上用", "expected": "A"}
+{"id": 173, "category": "长句上下文依赖", "asr_raw": "这个问题已经解决了，但是还需要观察一段时间", "corrected": "这个问题以经解决了，但是还需要观察一段时间", "expected": "C"}
+{"id": 174, "category": "长句上下文依赖", "asr_raw": "我们需要重新评估这个方案，因为成本超出了预算", "corrected": "我们需要从新评估这个方案，因为成本超出了预算", "expected": "C"}
+{"id": 175, "category": "长句上下文依赖", "asr_raw": "他说的很有道理，我们应该认真考虑", "corrected": "他说的很有道理，我们应该认真考虑", "expected": "A"}
+{"id": 176, "category": "长句上下文依赖", "asr_raw": "请把文件在发一遍，我刚才没收到", "corrected": "请把文件再发一遍，我刚才没收到", "expected": "A"}
+{"id": 177, "category": "长句上下文依赖", "asr_raw": "这个项目的进度落后了，我们需要加快速度", "corrected": "这个项目的进度落后了，我们需要加快速度", "expected": "A"}
+{"id": 178, "category": "长句上下文依赖", "asr_raw": "他正在和客户沟通需求，沟通完后会给我们反馈", "corrected": "他正再和客户沟通需求，沟通完后会给我们反馈", "expected": "C"}
+{"id": 179, "category": "长句上下文依赖", "asr_raw": "请在确认无误后签字，然后扫描发给我", "corrected": "请再确认无误后签字，然后扫描发给我", "expected": "C"}
+{"id": 180, "category": "长句上下文依赖", "asr_raw": "这个功能需要重新设计，因为用户体验不好", "corrected": "这个功能需要从新设计，因为用户体验不好", "expected": "C"}
+{"id": 181, "category": "长句上下文依赖", "asr_raw": "我们需要更多的测试用例，才能保证质量", "corrected": "我们需要更多的测试用例，才能保证质量", "expected": "A"}
+{"id": 182, "category": "长句上下文依赖", "asr_raw": "他昨天说的那个方案，我觉得可行性很高", "corrected": "他昨天说的那个方案，我觉得可行性很高", "expected": "A"}
+{"id": 183, "category": "长句上下文依赖", "asr_raw": "这个问题的解决方案已经在讨论中", "corrected": "这个问题的解决方案已经在讨论中", "expected": "A"}
+{"id": 184, "category": "长句上下文依赖", "asr_raw": "请检查一下这个配置，看看是否正确", "corrected": "请检查一下这个配置，看看是否正确", "expected": "A"}
+{"id": 185, "category": "长句上下文依赖", "asr_raw": "我们必须在周五之前完成，否则会影响上线", "corrected": "我们必须在周五之前完成，否则会影响上线", "expected": "A"}
+{"id": 186, "category": "长句上下文依赖", "asr_raw": "他说的那个问题，我们需要尽快解决", "corrected": "他说的那个问题，我们需要尽快解决", "expected": "A"}
+{"id": 187, "category": "长句上下文依赖", "asr_raw": "这个接口的性能需要优化，否则会影响用户体验", "corrected": "这个接口的性能需要优化，否则会影响用户体验", "expected": "A"}
+{"id": 188, "category": "长句上下文依赖", "asr_raw": "请在明天上午十点前提交，逾期不候", "corrected": "请在明天上午十点前提交，逾期不候", "expected": "A"}
+{"id": 189, "category": "长句上下文依赖", "asr_raw": "我们需要重新制定计划，因为需求变更了", "corrected": "我们需要从新制定计划，因为需求变更了", "expected": "C"}
+{"id": 190, "category": "长句上下文依赖", "asr_raw": "这个问题的影响范围很大，需要尽快处理", "corrected": "这个问题的影响范围很大，需要尽快处理", "expected": "A"}
+{"id": 191, "category": "长句上下文依赖", "asr_raw": "他正在准备明天的会议材料", "corrected": "他正再准备明天的会议材料", "expected": "C"}
+{"id": 192, "category": "长句上下文依赖", "asr_raw": "请把这份文档翻译成英文，发给海外团队", "corrected": "请把这份文档翻译成英文，发给海外团队", "expected": "A"}
+{"id": 193, "category": "长句上下文依赖", "asr_raw": "这个方案的成本需要重新核算，因为价格上涨了", "corrected": "这个方案的成本需要重新核算，因为价格上涨了", "expected": "A"}
+{"id": 194, "category": "长句上下文依赖", "asr_raw": "他说的那个建议，我觉得值得考虑", "corrected": "他说的那个建议，我觉得值得考虑", "expected": "A"}
+{"id": 195, "category": "长句上下文依赖", "asr_raw": "我们需要在周三之前完成评审", "corrected": "我们需要在周三之前完成评审", "expected": "A"}
+{"id": 196, "category": "长句上下文依赖", "asr_raw": "这个问题已经上报了，等待领导批示", "corrected": "这个问题以经上报了，等待领导批示", "expected": "C"}
+{"id": 197, "category": "长句上下文依赖", "asr_raw": "请确认一下这个方案的实施细节", "corrected": "请确认一下这个方案的实施细节", "expected": "A"}
+{"id": 198, "category": "长句上下文依赖", "asr_raw": "他正在处理这个紧急问题，处理后会给回复", "corrected": "他正再处理这个紧急问题，处理后会给回复", "expected": "C"}
+{"id": 199, "category": "长句上下文依赖", "asr_raw": "我们需要更多的资源才能按时完成", "corrected": "我们需要更多的资源才能按时完成", "expected": "A"}
+{"id": 200, "category": "长句上下文依赖", "asr_raw": "这个功能的实现需要时间，请不要着急", "corrected": "这个功能的实现需要时间，请不要着急", "expected": "A"}
+{"id": 201, "category": "魔兽世界术语保留 A 档", "asr_raw": "我们今天晚上打纳克萨玛斯", "corrected": "我们今天晚上打纳克萨玛斯", "expected": "A"}
+{"id": 202, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个团本需要二十五人", "corrected": "这个团本需要二十五人", "expected": "A"}
+{"id": 203, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下奥杜尔的进度", "corrected": "请检查一下奥杜尔的进度", "expected": "A"}
+{"id": 204, "category": "魔兽世界术语保留 A 档", "asr_raw": "冰冠堡垒的巫妖王很难打", "corrected": "冰冠堡垒的巫妖王很难打", "expected": "A"}
+{"id": 205, "category": "魔兽世界术语保留 A 档", "asr_raw": "我们去刷一下卡拉赞", "corrected": "我们去刷一下卡拉赞", "expected": "A"}
+{"id": 206, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个副本的掉落不错", "corrected": "这个副本的掉落不错", "expected": "A"}
+{"id": 207, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下格鲁尔的巢穴", "corrected": "请确认一下格鲁尔的巢穴", "expected": "A"}
+{"id": 208, "category": "魔兽世界术语保留 A 档", "asr_raw": "太阳之井高地的装备很好", "corrected": "太阳之井高地的装备很好", "expected": "A"}
+{"id": 209, "category": "魔兽世界术语保留 A 档", "asr_raw": "安其拉神殿需要开门任务", "corrected": "安其拉神殿需要开门任务", "expected": "A"}
+{"id": 210, "category": "魔兽世界术语保留 A 档", "asr_raw": "黑翼之巢的机制比较复杂", "corrected": "黑翼之巢的机制比较复杂", "expected": "A"}
+{"id": 211, "category": "魔兽世界术语保留 A 档", "asr_raw": "熔火之心是经典旧世副本", "corrected": "熔火之心是经典旧世副本", "expected": "A"}
+{"id": 212, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下毒蛇神殿的钥匙", "corrected": "请检查一下毒蛇神殿的钥匙", "expected": "A"}
+{"id": 213, "category": "魔兽世界术语保留 A 档", "asr_raw": "风暴要塞需要飞行坐骑", "corrected": "风暴要塞需要飞行坐骑", "expected": "A"}
+{"id": 214, "category": "魔兽世界术语保留 A 档", "asr_raw": "海加尔山之战是二十五人本", "corrected": "海加尔山之战是二十五人本", "expected": "A"}
+{"id": 215, "category": "魔兽世界术语保留 A 档", "asr_raw": "黑暗神殿的伊利丹很难", "corrected": "黑暗神殿的伊利丹很难", "expected": "A"}
+{"id": 216, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下祖阿曼的进度", "corrected": "请确认一下祖阿曼的进度", "expected": "A"}
+{"id": 217, "category": "魔兽世界术语保留 A 档", "asr_raw": "祖尔格拉布的坐骑掉率很低", "corrected": "祖尔格拉布的坐骑掉率很低", "expected": "A"}
+{"id": 218, "category": "魔兽世界术语保留 A 档", "asr_raw": "奥妮克希亚的巢穴需要钥匙", "corrected": "奥妮克希亚的巢穴需要钥匙", "expected": "A"}
+{"id": 219, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下玛拉顿的路线", "corrected": "请检查一下玛拉顿的路线", "expected": "A"}
+{"id": 220, "category": "魔兽世界术语保留 A 档", "asr_raw": "死亡矿井是低级副本", "corrected": "死亡矿井是低级副本", "expected": "A"}
+{"id": 221, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个战士需要换坦克天赋", "corrected": "这个战士需要换坦克天赋", "expected": "A"}
+{"id": 222, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下法师的冰霜专精", "corrected": "请确认一下法师的冰霜专精", "expected": "A"}
+{"id": 223, "category": "魔兽世界术语保留 A 档", "asr_raw": "牧师需要切戒律天赋", "corrected": "牧师需要切戒律天赋", "expected": "A"}
+{"id": 224, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个盗贼是敏锐专精", "corrected": "这个盗贼是敏锐专精", "expected": "A"}
+{"id": 225, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下猎人的兽王天赋", "corrected": "请检查一下猎人的兽王天赋", "expected": "A"}
+{"id": 226, "category": "魔兽世界术语保留 A 档", "asr_raw": "萨满需要切元素专精", "corrected": "萨满需要切元素专精", "expected": "A"}
+{"id": 227, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个术士是痛苦专精", "corrected": "这个术士是痛苦专精", "expected": "A"}
+{"id": 228, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下圣骑士的防护天赋", "corrected": "请确认一下圣骑士的防护天赋", "expected": "A"}
+{"id": 229, "category": "魔兽世界术语保留 A 档", "asr_raw": "德鲁伊需要切恢复专精", "corrected": "德鲁伊需要切恢复专精", "expected": "A"}
+{"id": 230, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个死亡骑士是鲜血专精", "corrected": "这个死亡骑士是鲜血专精", "expected": "A"}
+{"id": 231, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下武僧的踏风天赋", "corrected": "请检查一下武僧的踏风天赋", "expected": "A"}
+{"id": 232, "category": "魔兽世界术语保留 A 档", "asr_raw": "恶魔猎手是浩劫专精", "corrected": "恶魔猎手是浩劫专精", "expected": "A"}
+{"id": 233, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下唤魔师的湮灭专精", "corrected": "请确认一下唤魔师的湮灭专精", "expected": "A"}
+{"id": 234, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个法师需要换奥术天赋", "corrected": "这个法师需要换奥术天赋", "expected": "A"}
+{"id": 235, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下牧师的暗影专精", "corrected": "请检查一下牧师的暗影专精", "expected": "A"}
+{"id": 236, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个战士是武器专精", "corrected": "这个战士是武器专精", "expected": "A"}
+{"id": 237, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下盗贼的战斗天赋", "corrected": "请确认一下盗贼的战斗天赋", "expected": "A"}
+{"id": 238, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个萨满是增强专精", "corrected": "这个萨满是增强专精", "expected": "A"}
+{"id": 239, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下德鲁伊的平衡天赋", "corrected": "请检查一下德鲁伊的平衡天赋", "expected": "A"}
+{"id": 240, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个圣骑士是惩戒专精", "corrected": "这个圣骑士是惩戒专精", "expected": "A"}
+{"id": 241, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个装备加 200 点装等", "corrected": "这个装备加 200 点装等", "expected": "A"}
+{"id": 242, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下这个 boss 的掉落", "corrected": "请检查一下这个 boss 的掉落", "expected": "A"}
+{"id": 243, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个饰品加 500 点智力", "corrected": "这个饰品加 500 点智力", "expected": "A"}
+{"id": 244, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下坦克的仇恨", "corrected": "请确认一下坦克的仇恨", "expected": "A"}
+{"id": 245, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个武器需要附魔", "corrected": "这个武器需要附魔", "expected": "A"}
+{"id": 246, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下宝石的插槽", "corrected": "请检查一下宝石的插槽", "expected": "A"}
+{"id": 247, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个装备需要重铸", "corrected": "这个装备需要重铸", "expected": "A"}
+{"id": 248, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下 DPS 的排名", "corrected": "请确认一下 DPS 的排名", "expected": "A"}
+{"id": 249, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个治疗需要堆精神", "corrected": "这个治疗需要堆精神", "expected": "A"}
+{"id": 250, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下 HPS 的数据", "corrected": "请检查一下 HPS 的数据", "expected": "A"}
+{"id": 251, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个坦克需要堆耐力", "corrected": "这个坦克需要堆耐力", "expected": "A"}
+{"id": 252, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下 TPS 是否稳定", "corrected": "请确认一下 TPS 是否稳定", "expected": "A"}
+{"id": 253, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个装备的暴击很高", "corrected": "这个装备的暴击很高", "expected": "A"}
+{"id": 254, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下急速属性", "corrected": "请检查一下急速属性", "expected": "A"}
+{"id": 255, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个装备加 100 点全能", "corrected": "这个装备加 100 点全能", "expected": "A"}
+{"id": 256, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下精通属性", "corrected": "请确认一下精通属性", "expected": "A"}
+{"id": 257, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个饰品触发效果很好", "corrected": "这个饰品触发效果很好", "expected": "A"}
+{"id": 258, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下套装效果", "corrected": "请检查一下套装效果", "expected": "A"}
+{"id": 259, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个装备需要升级", "corrected": "这个装备需要升级", "expected": "A"}
+{"id": 260, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下装备等级", "corrected": "请确认一下装备等级", "expected": "A"}
+{"id": 261, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个 boss 需要开嗜血", "corrected": "这个 boss 需要开嗜血", "expected": "A"}
+{"id": 262, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下团队的站位", "corrected": "请确认一下团队的站位", "expected": "A"}
+{"id": 263, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个机制需要分散", "corrected": "这个机制需要分散", "expected": "A"}
+{"id": 264, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下仇恨列表", "corrected": "请检查一下仇恨列表", "expected": "A"}
+{"id": 265, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个技能需要打断", "corrected": "这个技能需要打断", "expected": "A"}
+{"id": 266, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下减伤技能的冷却", "corrected": "请确认一下减伤技能的冷却", "expected": "A"}
+{"id": 267, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个 boss 有狂暴计时", "corrected": "这个 boss 有狂暴计时", "expected": "A"}
+{"id": 268, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下治疗的法力", "corrected": "请检查一下治疗的法力", "expected": "A"}
+{"id": 269, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个阶段需要转火", "corrected": "这个阶段需要转火", "expected": "A"}
+{"id": 270, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下驱散技能", "corrected": "请确认一下驱散技能", "expected": "A"}
+{"id": 271, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个 boss 会召唤小怪", "corrected": "这个 boss 会召唤小怪", "expected": "A"}
+{"id": 272, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下坦克的血量", "corrected": "请检查一下坦克的血量", "expected": "A"}
+{"id": 273, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个机制需要跑位", "corrected": "这个机制需要跑位", "expected": "A"}
+{"id": 274, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下团队标记", "corrected": "请确认一下团队标记", "expected": "A"}
+{"id": 275, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个 boss 需要集火", "corrected": "这个 boss 需要集火", "expected": "A"}
+{"id": 276, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下 buff 的持续时间", "corrected": "请检查一下 buff 的持续时间", "expected": "A"}
+{"id": 277, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个技能有沉默效果", "corrected": "这个技能有沉默效果", "expected": "A"}
+{"id": 278, "category": "魔兽世界术语保留 A 档", "asr_raw": "请确认一下 debuff 的层数", "corrected": "请确认一下 debuff 的层数", "expected": "A"}
+{"id": 279, "category": "魔兽世界术语保留 A 档", "asr_raw": "这个 boss 需要开冰箱", "corrected": "这个 boss 需要开冰箱", "expected": "A"}
+{"id": 280, "category": "魔兽世界术语保留 A 档", "asr_raw": "请检查一下复活技能", "corrected": "请检查一下复活技能", "expected": "A"}
+{"id": 281, "category": "魔兽世界术语拦截 C 档", "asr_raw": "我们今天晚上打纳克萨玛斯", "corrected": "我们今天晚上打那克萨玛斯", "expected": "C"}
+{"id": 282, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下奥杜尔的进度", "corrected": "请检查一下奥杜尔的进度", "expected": "A"}
+{"id": 283, "category": "魔兽世界术语拦截 C 档", "asr_raw": "冰冠堡垒的巫妖王很难打", "corrected": "冰冠堡垒的巫妖王很难打", "expected": "A"}
+{"id": 284, "category": "魔兽世界术语拦截 C 档", "asr_raw": "我们去刷一下卡拉赞", "corrected": "我们去刷一下卡拉赞", "expected": "A"}
+{"id": 285, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下格鲁尔的巢穴", "corrected": "请确认一下格鲁尔的巢穴", "expected": "A"}
+{"id": 286, "category": "魔兽世界术语拦截 C 档", "asr_raw": "太阳之井高地的装备很好", "corrected": "太阳之井高地的装备很好", "expected": "A"}
+{"id": 287, "category": "魔兽世界术语拦截 C 档", "asr_raw": "安其拉神殿需要开门任务", "corrected": "安其拉神殿需要开门任务", "expected": "A"}
+{"id": 288, "category": "魔兽世界术语拦截 C 档", "asr_raw": "黑翼之巢的机制比较复杂", "corrected": "黑翼之巢的机制比较复杂", "expected": "A"}
+{"id": 289, "category": "魔兽世界术语拦截 C 档", "asr_raw": "熔火之心是经典旧世副本", "corrected": "熔火之心是经典旧世副本", "expected": "A"}
+{"id": 290, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下毒蛇神殿的钥匙", "corrected": "请检查一下毒蛇神殿的钥匙", "expected": "A"}
+{"id": 291, "category": "魔兽世界术语拦截 C 档", "asr_raw": "风暴要塞需要飞行坐骑", "corrected": "风暴要塞需要飞行坐骑", "expected": "A"}
+{"id": 292, "category": "魔兽世界术语拦截 C 档", "asr_raw": "黑暗神殿的伊利丹很难", "corrected": "黑暗神殿的伊利丹很难", "expected": "A"}
+{"id": 293, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个战士需要换坦克天赋", "corrected": "这个战士需要换坦克天赋", "expected": "A"}
+{"id": 294, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下法师的冰霜专精", "corrected": "请确认一下法师的冰霜专精", "expected": "A"}
+{"id": 295, "category": "魔兽世界术语拦截 C 档", "asr_raw": "牧师需要切戒律天赋", "corrected": "牧师需要切戒律天赋", "expected": "A"}
+{"id": 296, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个盗贼是敏锐专精", "corrected": "这个盗贼是敏锐专精", "expected": "A"}
+{"id": 297, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下猎人的兽王天赋", "corrected": "请检查一下猎人的兽王天赋", "expected": "A"}
+{"id": 298, "category": "魔兽世界术语拦截 C 档", "asr_raw": "萨满需要切元素专精", "corrected": "萨满需要切元素专精", "expected": "A"}
+{"id": 299, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个术士是痛苦专精", "corrected": "这个术士是痛苦专精", "expected": "A"}
+{"id": 300, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下圣骑士的防护天赋", "corrected": "请确认一下圣骑士的防护天赋", "expected": "A"}
+{"id": 301, "category": "魔兽世界术语拦截 C 档", "asr_raw": "德鲁伊需要切恢复专精", "corrected": "德鲁伊需要切恢复专精", "expected": "A"}
+{"id": 302, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个死亡骑士是鲜血专精", "corrected": "这个死亡骑士是鲜血专精", "expected": "A"}
+{"id": 303, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下 DPS 的排名", "corrected": "请确认一下 地皮艾斯 的排名", "expected": "C"}
+{"id": 304, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下 HPS 的数据", "corrected": "请检查一下 艾尺皮艾斯 的数据", "expected": "C"}
+{"id": 305, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下 TPS 是否稳定", "corrected": "请确认一下 提皮艾斯 是否稳定", "expected": "C"}
+{"id": 306, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个 boss 需要开嗜血", "corrected": "这个 boss 需要开嗜血", "expected": "A"}
+{"id": 307, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下 buff 的持续时间", "corrected": "请检查一下 巴夫 的持续时间", "expected": "C"}
+{"id": 308, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下 debuff 的层数", "corrected": "请确认一下 迪巴夫 的层数", "expected": "C"}
+{"id": 309, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个装备加 200 点装等", "corrected": "这个装备加 200 点装等", "expected": "A"}
+{"id": 310, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个饰品加 500 点智力", "corrected": "这个饰品加 500 点智力", "expected": "A"}
+{"id": 311, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下 boss 的掉落", "corrected": "请确认一下 波斯 的掉落", "expected": "C"}
+{"id": 312, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个 boss 有狂暴计时", "corrected": "这个 boss 有狂暴计时", "expected": "A"}
+{"id": 313, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个 boss 需要开嗜血", "corrected": "这个 boss 需要开是血", "expected": "C"}
+{"id": 314, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下团队的站位", "corrected": "请确认一下团队的站为", "expected": "C"}
+{"id": 315, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个机制需要分散", "corrected": "这个机制需要分伞", "expected": "C"}
+{"id": 316, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下仇恨列表", "corrected": "请检查一下仇恨列标", "expected": "C"}
+{"id": 317, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个技能需要打断", "corrected": "这个技能需要打段", "expected": "C"}
+{"id": 318, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请确认一下减伤技能的冷却", "corrected": "请确认一下减伤技能的冷确", "expected": "C"}
+{"id": 319, "category": "魔兽世界术语拦截 C 档", "asr_raw": "这个阶段需要转火", "corrected": "这个阶段需要转货", "expected": "C"}
+{"id": 320, "category": "魔兽世界术语拦截 C 档", "asr_raw": "请检查一下驱散技能", "corrected": "请检查一下驱伞技能", "expected": "C"}
+{"id": 321, "category": "魔兽世界技能名", "asr_raw": "这个火球术的冷却时间是多少", "corrected": "这个火球术的冷却时间是多少", "expected": "A"}
+{"id": 322, "category": "魔兽世界技能名", "asr_raw": "请先确认寒冰箭的施法距离", "corrected": "请先确认寒冰箭的施法距离", "expected": "A"}
+{"id": 323, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断冰枪术", "corrected": "团队需要有人打断冰枪术", "expected": "A"}
+{"id": 324, "category": "魔兽世界技能名", "asr_raw": "暴风雪的伤害需要统计一下", "corrected": "暴风雪的伤害需要统计一下", "expected": "A"}
+{"id": 325, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交炎爆术", "corrected": "这个阶段不要随便交炎爆术", "expected": "A"}
+{"id": 326, "category": "魔兽世界技能名", "asr_raw": "请确认奥术冲击是否命中目标", "corrected": "请确认奥术冲击是否命中目标", "expected": "A"}
+{"id": 327, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化奥术弹幕", "corrected": "这个天赋可以强化奥术弹幕", "expected": "A"}
+{"id": 328, "category": "魔兽世界技能名", "asr_raw": "请先检查变形术的消耗", "corrected": "请先检查变形术的消耗", "expected": "A"}
+{"id": 329, "category": "魔兽世界技能名", "asr_raw": "这个闪现术的冷却时间是多少", "corrected": "这个闪现术的冷却时间是多少", "expected": "A"}
+{"id": 330, "category": "魔兽世界技能名", "asr_raw": "请先确认法力护盾的施法距离", "corrected": "请先确认法力护盾的施法距离", "expected": "A"}
+{"id": 331, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断寒冰护体", "corrected": "团队需要有人打断寒冰护体", "expected": "A"}
+{"id": 332, "category": "魔兽世界技能名", "asr_raw": "冰霜新星的伤害需要统计一下", "corrected": "冰霜新星的伤害需要统计一下", "expected": "A"}
+{"id": 333, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交深冬之寒", "corrected": "这个阶段不要随便交深冬之寒", "expected": "A"}
+{"id": 334, "category": "魔兽世界技能名", "asr_raw": "请确认冰冷血脉是否命中目标", "corrected": "请确认冰冷血脉是否命中目标", "expected": "A"}
+{"id": 335, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化冰川尖刺", "corrected": "这个天赋可以强化冰川尖刺", "expected": "A"}
+{"id": 336, "category": "魔兽世界技能名", "asr_raw": "请先检查彗星风暴的消耗", "corrected": "请先检查彗星风暴的消耗", "expected": "A"}
+{"id": 337, "category": "魔兽世界技能名", "asr_raw": "这个烈焰风暴的冷却时间是多少", "corrected": "这个烈焰风暴的冷却时间是多少", "expected": "A"}
+{"id": 338, "category": "魔兽世界技能名", "asr_raw": "请先确认龙息术的施法距离", "corrected": "请先确认龙息术的施法距离", "expected": "A"}
+{"id": 339, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断火焰冲击", "corrected": "团队需要有人打断火焰冲击", "expected": "A"}
+{"id": 340, "category": "魔兽世界技能名", "asr_raw": "寒冰屏障的伤害需要统计一下", "corrected": "寒冰屏障的伤害需要统计一下", "expected": "A"}
+{"id": 341, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交奥术强化", "corrected": "这个阶段不要随便交奥术强化", "expected": "A"}
+{"id": 342, "category": "魔兽世界技能名", "asr_raw": "请确认时间扭曲是否命中目标", "corrected": "请确认时间扭曲是否命中目标", "expected": "A"}
+{"id": 343, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化镜像", "corrected": "这个天赋可以强化镜像", "expected": "A"}
+{"id": 344, "category": "魔兽世界技能名", "asr_raw": "请先检查唤醒的消耗", "corrected": "请先检查唤醒的消耗", "expected": "A"}
+{"id": 345, "category": "魔兽世界技能名", "asr_raw": "这个急速冷却的冷却时间是多少", "corrected": "这个急速冷却的冷却时间是多少", "expected": "A"}
+{"id": 346, "category": "魔兽世界技能名", "asr_raw": "请先确认冰霜之球的施法距离", "corrected": "请先确认冰霜之球的施法距离", "expected": "A"}
+{"id": 347, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断寒冰宝珠", "corrected": "团队需要有人打断寒冰宝珠", "expected": "A"}
+{"id": 348, "category": "魔兽世界技能名", "asr_raw": "冰风暴的伤害需要统计一下", "corrected": "冰风暴的伤害需要统计一下", "expected": "A"}
+{"id": 349, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交圣光术", "corrected": "这个阶段不要随便交圣光术", "expected": "A"}
+{"id": 350, "category": "魔兽世界技能名", "asr_raw": "请确认圣光闪现是否命中目标", "corrected": "请确认圣光闪现是否命中目标", "expected": "A"}
+{"id": 351, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化圣光道标", "corrected": "这个天赋可以强化圣光道标", "expected": "A"}
+{"id": 352, "category": "魔兽世界技能名", "asr_raw": "请先检查审判的消耗", "corrected": "请先检查审判的消耗", "expected": "A"}
+{"id": 353, "category": "魔兽世界技能名", "asr_raw": "这个奉献的冷却时间是多少", "corrected": "这个奉献的冷却时间是多少", "expected": "A"}
+{"id": 354, "category": "魔兽世界技能名", "asr_raw": "请先确认制裁之锤的施法距离", "corrected": "请先确认制裁之锤的施法距离", "expected": "A"}
+{"id": 355, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断愤怒之锤", "corrected": "团队需要有人打断愤怒之锤", "expected": "A"}
+{"id": 356, "category": "魔兽世界技能名", "asr_raw": "十字军打击的伤害需要统计一下", "corrected": "十字军打击的伤害需要统计一下", "expected": "A"}
+{"id": 357, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交神圣风暴", "corrected": "这个阶段不要随便交神圣风暴", "expected": "A"}
+{"id": 358, "category": "魔兽世界技能名", "asr_raw": "请确认黎明之光是否命中目标", "corrected": "请确认黎明之光是否命中目标", "expected": "A"}
+{"id": 359, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化圣洁护盾", "corrected": "这个天赋可以强化圣洁护盾", "expected": "A"}
+{"id": 360, "category": "魔兽世界技能名", "asr_raw": "请先检查复仇之怒的消耗", "corrected": "请先检查复仇之怒的消耗", "expected": "A"}
+{"id": 361, "category": "魔兽世界技能名", "asr_raw": "这个闪电箭的冷却时间是多少", "corrected": "这个闪电箭的冷却时间是多少", "expected": "A"}
+{"id": 362, "category": "魔兽世界技能名", "asr_raw": "请先确认闪电链的施法距离", "corrected": "请先确认闪电链的施法距离", "expected": "A"}
+{"id": 363, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断熔岩爆裂", "corrected": "团队需要有人打断熔岩爆裂", "expected": "A"}
+{"id": 364, "category": "魔兽世界技能名", "asr_raw": "大地震击的伤害需要统计一下", "corrected": "大地震击的伤害需要统计一下", "expected": "A"}
+{"id": 365, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交大地震颤", "corrected": "这个阶段不要随便交大地震颤", "expected": "A"}
+{"id": 366, "category": "魔兽世界技能名", "asr_raw": "请确认治疗波是否命中目标", "corrected": "请确认治疗波是否命中目标", "expected": "A"}
+{"id": 367, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化治疗链", "corrected": "这个天赋可以强化治疗链", "expected": "A"}
+{"id": 368, "category": "魔兽世界技能名", "asr_raw": "请先检查激流的消耗", "corrected": "请先检查激流的消耗", "expected": "A"}
+{"id": 369, "category": "魔兽世界技能名", "asr_raw": "这个激涌的冷却时间是多少", "corrected": "这个激涌的冷却时间是多少", "expected": "A"}
+{"id": 370, "category": "魔兽世界技能名", "asr_raw": "请先确认元素冲击的施法距离", "corrected": "请先确认元素冲击的施法距离", "expected": "A"}
+{"id": 371, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断野性狼魂", "corrected": "团队需要有人打断野性狼魂", "expected": "A"}
+{"id": 372, "category": "魔兽世界技能名", "asr_raw": "风暴打击的伤害需要统计一下", "corrected": "风暴打击的伤害需要统计一下", "expected": "A"}
+{"id": 373, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交风切", "corrected": "这个阶段不要随便交风切", "expected": "A"}
+{"id": 374, "category": "魔兽世界技能名", "asr_raw": "请确认超载是否命中目标", "corrected": "请确认超载是否命中目标", "expected": "A"}
+{"id": 375, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化升腾", "corrected": "这个天赋可以强化升腾", "expected": "A"}
+{"id": 376, "category": "魔兽世界技能名", "asr_raw": "请先检查嗜血的消耗", "corrected": "请先检查嗜血的消耗", "expected": "A"}
+{"id": 377, "category": "魔兽世界技能名", "asr_raw": "这个英勇的冷却时间是多少", "corrected": "这个英勇的冷却时间是多少", "expected": "A"}
+{"id": 378, "category": "魔兽世界技能名", "asr_raw": "请先确认月火术的施法距离", "corrected": "请先确认月火术的施法距离", "expected": "A"}
+{"id": 379, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断阳炎术", "corrected": "团队需要有人打断阳炎术", "expected": "A"}
+{"id": 380, "category": "魔兽世界技能名", "asr_raw": "回春术的伤害需要统计一下", "corrected": "回春术的伤害需要统计一下", "expected": "A"}
+{"id": 381, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交愈合", "corrected": "这个阶段不要随便交愈合", "expected": "A"}
+{"id": 382, "category": "魔兽世界技能名", "asr_raw": "请确认野性成长是否命中目标", "corrected": "请确认野性成长是否命中目标", "expected": "A"}
+{"id": 383, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化星涌术", "corrected": "这个天赋可以强化星涌术", "expected": "A"}
+{"id": 384, "category": "魔兽世界技能名", "asr_raw": "请先检查星辰坠落的消耗", "corrected": "请先检查星辰坠落的消耗", "expected": "A"}
+{"id": 385, "category": "魔兽世界技能名", "asr_raw": "这个飓风的冷却时间是多少", "corrected": "这个飓风的冷却时间是多少", "expected": "A"}
+{"id": 386, "category": "魔兽世界技能名", "asr_raw": "请先确认纠缠根须的施法距离", "corrected": "请先确认纠缠根须的施法距离", "expected": "A"}
+{"id": 387, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断台风", "corrected": "团队需要有人打断台风", "expected": "A"}
+{"id": 388, "category": "魔兽世界技能名", "asr_raw": "痛击的伤害需要统计一下", "corrected": "痛击的伤害需要统计一下", "expected": "A"}
+{"id": 389, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交撕碎", "corrected": "这个阶段不要随便交撕碎", "expected": "A"}
+{"id": 390, "category": "魔兽世界技能名", "asr_raw": "请确认斜掠是否命中目标", "corrected": "请确认斜掠是否命中目标", "expected": "A"}
+{"id": 391, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化割裂", "corrected": "这个天赋可以强化割裂", "expected": "A"}
+{"id": 392, "category": "魔兽世界技能名", "asr_raw": "请先检查横扫的消耗", "corrected": "请先检查横扫的消耗", "expected": "A"}
+{"id": 393, "category": "魔兽世界技能名", "asr_raw": "这个狂暴的冷却时间是多少", "corrected": "这个狂暴的冷却时间是多少", "expected": "A"}
+{"id": 394, "category": "魔兽世界技能名", "asr_raw": "请先确认生存本能的施法距离", "corrected": "请先确认生存本能的施法距离", "expected": "A"}
+{"id": 395, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断惩击", "corrected": "团队需要有人打断惩击", "expected": "A"}
+{"id": 396, "category": "魔兽世界技能名", "asr_raw": "圣火术的伤害需要统计一下", "corrected": "圣火术的伤害需要统计一下", "expected": "A"}
+{"id": 397, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交暗言术", "corrected": "这个阶段不要随便交暗言术", "expected": "A"}
+{"id": 398, "category": "魔兽世界技能名", "asr_raw": "请确认精神鞭笞是否命中目标", "corrected": "请确认精神鞭笞是否命中目标", "expected": "A"}
+{"id": 399, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化心灵尖刺", "corrected": "这个天赋可以强化心灵尖刺", "expected": "A"}
+{"id": 400, "category": "魔兽世界技能名", "asr_raw": "请先检查精神灼烧的消耗", "corrected": "请先检查精神灼烧的消耗", "expected": "A"}
+{"id": 401, "category": "魔兽世界技能名", "asr_raw": "这个伙球术的冷却时间是多少", "corrected": "这个火球术的冷却时间是多少", "expected": "A"}
+{"id": 402, "category": "魔兽世界技能名", "asr_raw": "请先确认寒秉箭的施法距离", "corrected": "请先确认寒冰箭的施法距离", "expected": "A"}
+{"id": 403, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断丙枪术", "corrected": "团队需要有人打断冰枪术", "expected": "A"}
+{"id": 404, "category": "魔兽世界技能名", "asr_raw": "暴缝雪的伤害需要统计一下", "corrected": "暴风雪的伤害需要统计一下", "expected": "A"}
+{"id": 405, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交炎饱术", "corrected": "这个阶段不要随便交炎爆术", "expected": "A"}
+{"id": 406, "category": "魔兽世界技能名", "asr_raw": "请确认奥术冲机是否命中目标", "corrected": "请确认奥术冲击是否命中目标", "expected": "A"}
+{"id": 407, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化奥属弹幕", "corrected": "这个天赋可以强化奥术弹幕", "expected": "A"}
+{"id": 408, "category": "魔兽世界技能名", "asr_raw": "请先检查变姓术的消耗", "corrected": "请先检查变形术的消耗", "expected": "A"}
+{"id": 409, "category": "魔兽世界技能名", "asr_raw": "这个闪现属的冷却时间是多少", "corrected": "这个闪现术的冷却时间是多少", "expected": "A"}
+{"id": 410, "category": "魔兽世界技能名", "asr_raw": "请先确认法李护盾的施法距离", "corrected": "请先确认法力护盾的施法距离", "expected": "A"}
+{"id": 411, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断寒冰护梯", "corrected": "团队需要有人打断寒冰护体", "expected": "A"}
+{"id": 412, "category": "魔兽世界技能名", "asr_raw": "冰霜新幸的伤害需要统计一下", "corrected": "冰霜新星的伤害需要统计一下", "expected": "A"}
+{"id": 413, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交深冬职寒", "corrected": "这个阶段不要随便交深冬之寒", "expected": "A"}
+{"id": 414, "category": "魔兽世界技能名", "asr_raw": "请确认病冷血脉是否命中目标", "corrected": "请确认冰冷血脉是否命中目标", "expected": "A"}
+{"id": 415, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化冰川尖辞", "corrected": "这个天赋可以强化冰川尖刺", "expected": "A"}
+{"id": 416, "category": "魔兽世界技能名", "asr_raw": "请先检查彗形风暴的消耗", "corrected": "请先检查彗星风暴的消耗", "expected": "A"}
+{"id": 417, "category": "魔兽世界技能名", "asr_raw": "这个裂焰风暴的冷却时间是多少", "corrected": "这个烈焰风暴的冷却时间是多少", "expected": "A"}
+{"id": 418, "category": "魔兽世界技能名", "asr_raw": "请先确认笼息术的施法距离", "corrected": "请先确认龙息术的施法距离", "expected": "A"}
+{"id": 419, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断火焰宠击", "corrected": "团队需要有人打断火焰冲击", "expected": "A"}
+{"id": 420, "category": "魔兽世界技能名", "asr_raw": "寒冰凭障的伤害需要统计一下", "corrected": "寒冰屏障的伤害需要统计一下", "expected": "A"}
+{"id": 421, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交奥术强话", "corrected": "这个阶段不要随便交奥术强化", "expected": "A"}
+{"id": 422, "category": "魔兽世界技能名", "asr_raw": "请确认十间扭曲是否命中目标", "corrected": "请确认时间扭曲是否命中目标", "expected": "A"}
+{"id": 423, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化急速冷缺", "corrected": "这个天赋可以强化急速冷却", "expected": "A"}
+{"id": 424, "category": "魔兽世界技能名", "asr_raw": "请先检查冰霜之秋的消耗", "corrected": "请先检查冰霜之球的消耗", "expected": "A"}
+{"id": 425, "category": "魔兽世界技能名", "asr_raw": "这个寒冰饱珠的冷却时间是多少", "corrected": "这个寒冰宝珠的冷却时间是多少", "expected": "A"}
+{"id": 426, "category": "魔兽世界技能名", "asr_raw": "请先确认丙风暴的施法距离", "corrected": "请先确认冰风暴的施法距离", "expected": "A"}
+{"id": 427, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断圣光恕", "corrected": "团队需要有人打断圣光术", "expected": "A"}
+{"id": 428, "category": "魔兽世界技能名", "asr_raw": "圣光闪显的伤害需要统计一下", "corrected": "圣光闪现的伤害需要统计一下", "expected": "A"}
+{"id": 429, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交圣光到标", "corrected": "这个阶段不要随便交圣光道标", "expected": "A"}
+{"id": 430, "category": "魔兽世界技能名", "asr_raw": "请确认制蔡之锤是否命中目标", "corrected": "请确认制裁之锤是否命中目标", "expected": "A"}
+{"id": 431, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化芬怒之锤", "corrected": "这个天赋可以强化愤怒之锤", "expected": "A"}
+{"id": 432, "category": "魔兽世界技能名", "asr_raw": "请先检查是字军打击的消耗", "corrected": "请先检查十字军打击的消耗", "expected": "A"}
+{"id": 433, "category": "魔兽世界技能名", "asr_raw": "这个审圣风暴的冷却时间是多少", "corrected": "这个神圣风暴的冷却时间是多少", "expected": "A"}
+{"id": 434, "category": "魔兽世界技能名", "asr_raw": "请先确认立明之光的施法距离", "corrected": "请先确认黎明之光的施法距离", "expected": "A"}
+{"id": 435, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断圣街护盾", "corrected": "团队需要有人打断圣洁护盾", "expected": "A"}
+{"id": 436, "category": "魔兽世界技能名", "asr_raw": "复仇之奴的伤害需要统计一下", "corrected": "复仇之怒的伤害需要统计一下", "expected": "A"}
+{"id": 437, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交闪电拣", "corrected": "这个阶段不要随便交闪电箭", "expected": "A"}
+{"id": 438, "category": "魔兽世界技能名", "asr_raw": "请确认善电链是否命中目标", "corrected": "请确认闪电链是否命中目标", "expected": "A"}
+{"id": 439, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化熔岩鲍裂", "corrected": "这个天赋可以强化熔岩爆裂", "expected": "A"}
+{"id": 440, "category": "魔兽世界技能名", "asr_raw": "请先检查大地震继的消耗", "corrected": "请先检查大地震击的消耗", "expected": "A"}
+{"id": 441, "category": "魔兽世界技能名", "asr_raw": "这个大砥震颤的冷却时间是多少", "corrected": "这个大地震颤的冷却时间是多少", "expected": "A"}
+{"id": 442, "category": "魔兽世界技能名", "asr_raw": "请先确认治疗伯的施法距离", "corrected": "请先确认治疗波的施法距离", "expected": "A"}
+{"id": 443, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断治疗莲", "corrected": "团队需要有人打断治疗链", "expected": "A"}
+{"id": 444, "category": "魔兽世界技能名", "asr_raw": "元诉冲击的伤害需要统计一下", "corrected": "元素冲击的伤害需要统计一下", "expected": "A"}
+{"id": 445, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交页性狼魂", "corrected": "这个阶段不要随便交野性狼魂", "expected": "A"}
+{"id": 446, "category": "魔兽世界技能名", "asr_raw": "请确认风保打击是否命中目标", "corrected": "请确认风暴打击是否命中目标", "expected": "A"}
+{"id": 447, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化月火属", "corrected": "这个天赋可以强化月火术", "expected": "A"}
+{"id": 448, "category": "魔兽世界技能名", "asr_raw": "请先检查阳炎枢的消耗", "corrected": "请先检查阳炎术的消耗", "expected": "A"}
+{"id": 449, "category": "魔兽世界技能名", "asr_raw": "请先确认回春熟的施法距离", "corrected": "请先确认回春术的施法距离", "expected": "A"}
+{"id": 450, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断野醒成长", "corrected": "团队需要有人打断野性成长", "expected": "A"}
+{"id": 451, "category": "魔兽世界技能名", "asr_raw": "姓涌术的伤害需要统计一下", "corrected": "星涌术的伤害需要统计一下", "expected": "A"}
+{"id": 452, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交星趁坠落", "corrected": "这个阶段不要随便交星辰坠落", "expected": "A"}
+{"id": 453, "category": "魔兽世界技能名", "asr_raw": "请确认纠缠跟须是否命中目标", "corrected": "请确认纠缠根须是否命中目标", "expected": "A"}
+{"id": 454, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化笙存本能", "corrected": "这个天赋可以强化生存本能", "expected": "A"}
+{"id": 455, "category": "魔兽世界技能名", "asr_raw": "请先检查笙火术的消耗", "corrected": "请先检查圣火术的消耗", "expected": "A"}
+{"id": 456, "category": "魔兽世界技能名", "asr_raw": "这个暗言树的冷却时间是多少", "corrected": "这个暗言术的冷却时间是多少", "expected": "A"}
+{"id": 457, "category": "魔兽世界技能名", "asr_raw": "请先确认精神辨笞的施法距离", "corrected": "请先确认精神鞭笞的施法距离", "expected": "A"}
+{"id": 458, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断辛灵尖刺", "corrected": "团队需要有人打断心灵尖刺", "expected": "A"}
+{"id": 459, "category": "魔兽世界技能名", "asr_raw": "精神灼勺的伤害需要统计一下", "corrected": "精神灼烧的伤害需要统计一下", "expected": "A"}
+{"id": 460, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交愈合倒言", "corrected": "这个阶段不要随便交愈合祷言", "expected": "A"}
+{"id": 461, "category": "魔兽世界技能名", "asr_raw": "请确认深冬之寒是否命中目标", "corrected": "请确认深懂之寒是否命中目标", "expected": "C"}
+{"id": 462, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化冰冷血脉", "corrected": "这个天赋可以强化禀冷血脉", "expected": "C"}
+{"id": 463, "category": "魔兽世界技能名", "asr_raw": "请先检查冰川尖刺的消耗", "corrected": "请先检查冰川尖磁的消耗", "expected": "C"}
+{"id": 464, "category": "魔兽世界技能名", "asr_raw": "这个彗星风暴的冷却时间是多少", "corrected": "这个彗星缝暴的冷却时间是多少", "expected": "C"}
+{"id": 465, "category": "魔兽世界技能名", "asr_raw": "请先确认烈焰风暴的施法距离", "corrected": "请先确认烈焰风堡的施法距离", "expected": "C"}
+{"id": 466, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断龙息术", "corrected": "团队需要有人打断龙息梳", "expected": "C"}
+{"id": 467, "category": "魔兽世界技能名", "asr_raw": "火焰冲击的伤害需要统计一下", "corrected": "火焰冲鸡的伤害需要统计一下", "expected": "C"}
+{"id": 468, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交寒冰屏障", "corrected": "这个阶段不要随便交寒并屏障", "expected": "C"}
+{"id": 469, "category": "魔兽世界技能名", "asr_raw": "请确认奥术强化是否命中目标", "corrected": "请确认奥束强化是否命中目标", "expected": "C"}
+{"id": 470, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化时间扭曲", "corrected": "这个天赋可以强化时间扭驱", "expected": "C"}
+{"id": 471, "category": "魔兽世界技能名", "asr_raw": "请先检查镜像的消耗", "corrected": "请先检查镜香的消耗", "expected": "C"}
+{"id": 472, "category": "魔兽世界技能名", "asr_raw": "这个唤醒的冷却时间是多少", "corrected": "这个换醒的冷却时间是多少", "expected": "C"}
+{"id": 473, "category": "魔兽世界技能名", "asr_raw": "请先确认急速冷却的施法距离", "corrected": "请先确认急速冷确的施法距离", "expected": "C"}
+{"id": 474, "category": "魔兽世界技能名", "asr_raw": "团队需要有人打断冰霜之球", "corrected": "团队需要有人打断丙霜之球", "expected": "C"}
+{"id": 475, "category": "魔兽世界技能名", "asr_raw": "寒冰宝珠的伤害需要统计一下", "corrected": "寒冰宝柱的伤害需要统计一下", "expected": "C"}
+{"id": 476, "category": "魔兽世界技能名", "asr_raw": "这个阶段不要随便交冰风暴", "corrected": "这个阶段不要随便交冰风薄", "expected": "C"}
+{"id": 477, "category": "魔兽世界技能名", "asr_raw": "请确认圣光术是否命中目标", "corrected": "请确认圣光束是否命中目标", "expected": "C"}
+{"id": 478, "category": "魔兽世界技能名", "asr_raw": "这个天赋可以强化圣光闪现", "corrected": "这个天赋可以强化圣光闪咸", "expected": "C"}
+{"id": 479, "category": "魔兽世界技能名", "asr_raw": "请先检查圣光道标的消耗", "corrected": "请先检查圣逛道标的消耗", "expected": "C"}
+{"id": 480, "category": "魔兽世界技能名", "asr_raw": "这个审判的冷却时间是多少", "corrected": "这个渗判的冷却时间是多少", "expected": "C"}
+{"id": 481, "category": "魔兽世界地图名", "asr_raw": "我们先去艾泽拉斯集合", "corrected": "我们先去艾泽拉斯集合", "expected": "A"}
+{"id": 482, "category": "魔兽世界地图名", "asr_raw": "东部王国的飞行点已经开了", "corrected": "东部王国的飞行点已经开了", "expected": "A"}
+{"id": 483, "category": "魔兽世界地图名", "asr_raw": "请确认卡利姆多的入口位置", "corrected": "请确认卡利姆多的入口位置", "expected": "A"}
+{"id": 484, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往诺森德", "corrected": "这个任务需要前往诺森德", "expected": "A"}
+{"id": 485, "category": "魔兽世界地图名", "asr_raw": "潘达利亚的怪物等级比较高", "corrected": "潘达利亚的怪物等级比较高", "expected": "A"}
+{"id": 486, "category": "魔兽世界地图名", "asr_raw": "团队在破碎群岛门口集合", "corrected": "团队在破碎群岛门口集合", "expected": "A"}
+{"id": 487, "category": "魔兽世界地图名", "asr_raw": "请检查库尔提拉斯的地图标记", "corrected": "请检查库尔提拉斯的地图标记", "expected": "A"}
+{"id": 488, "category": "魔兽世界地图名", "asr_raw": "我们从赞达拉坐船过去", "corrected": "我们从赞达拉坐船过去", "expected": "A"}
+{"id": 489, "category": "魔兽世界地图名", "asr_raw": "我们先去暗影界集合", "corrected": "我们先去暗影界集合", "expected": "A"}
+{"id": 490, "category": "魔兽世界地图名", "asr_raw": "巨龙群岛的飞行点已经开了", "corrected": "巨龙群岛的飞行点已经开了", "expected": "A"}
+{"id": 491, "category": "魔兽世界地图名", "asr_raw": "请确认暴风城的入口位置", "corrected": "请确认暴风城的入口位置", "expected": "A"}
+{"id": 492, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往奥格瑞玛", "corrected": "这个任务需要前往奥格瑞玛", "expected": "A"}
+{"id": 493, "category": "魔兽世界地图名", "asr_raw": "铁炉堡的怪物等级比较高", "corrected": "铁炉堡的怪物等级比较高", "expected": "A"}
+{"id": 494, "category": "魔兽世界地图名", "asr_raw": "团队在达纳苏斯门口集合", "corrected": "团队在达纳苏斯门口集合", "expected": "A"}
+{"id": 495, "category": "魔兽世界地图名", "asr_raw": "请检查雷霆崖的地图标记", "corrected": "请检查雷霆崖的地图标记", "expected": "A"}
+{"id": 496, "category": "魔兽世界地图名", "asr_raw": "我们从幽暗城坐船过去", "corrected": "我们从幽暗城坐船过去", "expected": "A"}
+{"id": 497, "category": "魔兽世界地图名", "asr_raw": "我们先去银月城集合", "corrected": "我们先去银月城集合", "expected": "A"}
+{"id": 498, "category": "魔兽世界地图名", "asr_raw": "埃索达的飞行点已经开了", "corrected": "埃索达的飞行点已经开了", "expected": "A"}
+{"id": 499, "category": "魔兽世界地图名", "asr_raw": "请确认达拉然的入口位置", "corrected": "请确认达拉然的入口位置", "expected": "A"}
+{"id": 500, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往沙塔斯", "corrected": "这个任务需要前往沙塔斯", "expected": "A"}
+{"id": 501, "category": "魔兽世界地图名", "asr_raw": "瓦尔莎拉的怪物等级比较高", "corrected": "瓦尔莎拉的怪物等级比较高", "expected": "A"}
+{"id": 502, "category": "魔兽世界地图名", "asr_raw": "团队在苏拉玛门口集合", "corrected": "团队在苏拉玛门口集合", "expected": "A"}
+{"id": 503, "category": "魔兽世界地图名", "asr_raw": "请检查阿苏纳的地图标记", "corrected": "请检查阿苏纳的地图标记", "expected": "A"}
+{"id": 504, "category": "魔兽世界地图名", "asr_raw": "我们从至高岭坐船过去", "corrected": "我们从至高岭坐船过去", "expected": "A"}
+{"id": 505, "category": "魔兽世界地图名", "asr_raw": "我们先去风暴峡湾集合", "corrected": "我们先去风暴峡湾集合", "expected": "A"}
+{"id": 506, "category": "魔兽世界地图名", "asr_raw": "嚎风峡湾的飞行点已经开了", "corrected": "嚎风峡湾的飞行点已经开了", "expected": "A"}
+{"id": 507, "category": "魔兽世界地图名", "asr_raw": "请确认晶歌森林的入口位置", "corrected": "请确认晶歌森林的入口位置", "expected": "A"}
+{"id": 508, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往阿古斯", "corrected": "这个任务需要前往阿古斯", "expected": "A"}
+{"id": 509, "category": "魔兽世界地图名", "asr_raw": "翡翠梦境的怪物等级比较高", "corrected": "翡翠梦境的怪物等级比较高", "expected": "A"}
+{"id": 510, "category": "魔兽世界地图名", "asr_raw": "团队在扎斯卡拉门口集合", "corrected": "团队在扎斯卡拉门口集合", "expected": "A"}
+{"id": 511, "category": "魔兽世界地图名", "asr_raw": "请检查祖达萨的地图标记", "corrected": "请检查祖达萨的地图标记", "expected": "A"}
+{"id": 512, "category": "魔兽世界地图名", "asr_raw": "我们从沃顿坐船过去", "corrected": "我们从沃顿坐船过去", "expected": "A"}
+{"id": 513, "category": "魔兽世界地图名", "asr_raw": "我们先去纳兹米尔集合", "corrected": "我们先去纳兹米尔集合", "expected": "A"}
+{"id": 514, "category": "魔兽世界地图名", "asr_raw": "德鲁斯特瓦的飞行点已经开了", "corrected": "德鲁斯特瓦的飞行点已经开了", "expected": "A"}
+{"id": 515, "category": "魔兽世界地图名", "asr_raw": "请确认维克雷斯的入口位置", "corrected": "请确认维克雷斯的入口位置", "expected": "A"}
+{"id": 516, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往达萨罗", "corrected": "这个任务需要前往达萨罗", "expected": "A"}
+{"id": 517, "category": "魔兽世界地图名", "asr_raw": "伯拉勒斯的怪物等级比较高", "corrected": "伯拉勒斯的怪物等级比较高", "expected": "A"}
+{"id": 518, "category": "魔兽世界地图名", "asr_raw": "团队在地渊孢林门口集合", "corrected": "团队在地渊孢林门口集合", "expected": "A"}
+{"id": 519, "category": "魔兽世界地图名", "asr_raw": "请检查雷文德斯的地图标记", "corrected": "请检查雷文德斯的地图标记", "expected": "A"}
+{"id": 520, "category": "魔兽世界地图名", "asr_raw": "我们从晋升堡垒坐船过去", "corrected": "我们从晋升堡垒坐船过去", "expected": "A"}
+{"id": 521, "category": "魔兽世界地图名", "asr_raw": "我们先去赎罪大厅集合", "corrected": "我们先去赎罪大厅集合", "expected": "A"}
+{"id": 522, "category": "魔兽世界地图名", "asr_raw": "赤红深渊的飞行点已经开了", "corrected": "赤红深渊的飞行点已经开了", "expected": "A"}
+{"id": 523, "category": "魔兽世界地图名", "asr_raw": "请确认心能大厅的入口位置", "corrected": "请确认心能大厅的入口位置", "expected": "A"}
+{"id": 524, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往仙野", "corrected": "这个任务需要前往仙野", "expected": "A"}
+{"id": 525, "category": "魔兽世界地图名", "asr_raw": "通灵战潮的怪物等级比较高", "corrected": "通灵战潮的怪物等级比较高", "expected": "A"}
+{"id": 526, "category": "魔兽世界地图名", "asr_raw": "团队在伤逝剧场门口集合", "corrected": "团队在伤逝剧场门口集合", "expected": "A"}
+{"id": 527, "category": "魔兽世界地图名", "asr_raw": "请检查彼界的地图标记", "corrected": "请检查彼界的地图标记", "expected": "A"}
+{"id": 528, "category": "魔兽世界地图名", "asr_raw": "我们从塔扎维什坐船过去", "corrected": "我们从塔扎维什坐船过去", "expected": "A"}
+{"id": 529, "category": "魔兽世界地图名", "asr_raw": "我们先去纳克萨玛斯集合", "corrected": "我们先去纳克萨玛斯集合", "expected": "A"}
+{"id": 530, "category": "魔兽世界地图名", "asr_raw": "奥杜尔的飞行点已经开了", "corrected": "奥杜尔的飞行点已经开了", "expected": "A"}
+{"id": 531, "category": "魔兽世界地图名", "asr_raw": "请确认冰冠堡垒的入口位置", "corrected": "请确认冰冠堡垒的入口位置", "expected": "A"}
+{"id": 532, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往卡拉赞", "corrected": "这个任务需要前往卡拉赞", "expected": "A"}
+{"id": 533, "category": "魔兽世界地图名", "asr_raw": "格鲁尔巢穴的怪物等级比较高", "corrected": "格鲁尔巢穴的怪物等级比较高", "expected": "A"}
+{"id": 534, "category": "魔兽世界地图名", "asr_raw": "团队在太阳之井门口集合", "corrected": "团队在太阳之井门口集合", "expected": "A"}
+{"id": 535, "category": "魔兽世界地图名", "asr_raw": "请检查黑暗神殿的地图标记", "corrected": "请检查黑暗神殿的地图标记", "expected": "A"}
+{"id": 536, "category": "魔兽世界地图名", "asr_raw": "我们从毒蛇神殿坐船过去", "corrected": "我们从毒蛇神殿坐船过去", "expected": "A"}
+{"id": 537, "category": "魔兽世界地图名", "asr_raw": "我们先去风暴要塞集合", "corrected": "我们先去风暴要塞集合", "expected": "A"}
+{"id": 538, "category": "魔兽世界地图名", "asr_raw": "海加尔山的飞行点已经开了", "corrected": "海加尔山的飞行点已经开了", "expected": "A"}
+{"id": 539, "category": "魔兽世界地图名", "asr_raw": "请确认祖阿曼的入口位置", "corrected": "请确认祖阿曼的入口位置", "expected": "A"}
+{"id": 540, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往祖尔格拉布", "corrected": "这个任务需要前往祖尔格拉布", "expected": "A"}
+{"id": 541, "category": "魔兽世界地图名", "asr_raw": "奥妮克希亚的怪物等级比较高", "corrected": "奥妮克希亚的怪物等级比较高", "expected": "A"}
+{"id": 542, "category": "魔兽世界地图名", "asr_raw": "团队在玛拉顿门口集合", "corrected": "团队在玛拉顿门口集合", "expected": "A"}
+{"id": 543, "category": "魔兽世界地图名", "asr_raw": "请检查死亡矿井的地图标记", "corrected": "请检查死亡矿井的地图标记", "expected": "A"}
+{"id": 544, "category": "魔兽世界地图名", "asr_raw": "我们从黑翼之巢坐船过去", "corrected": "我们从黑翼之巢坐船过去", "expected": "A"}
+{"id": 545, "category": "魔兽世界地图名", "asr_raw": "我们先去熔火之心集合", "corrected": "我们先去熔火之心集合", "expected": "A"}
+{"id": 546, "category": "魔兽世界地图名", "asr_raw": "安其拉的飞行点已经开了", "corrected": "安其拉的飞行点已经开了", "expected": "A"}
+{"id": 547, "category": "魔兽世界地图名", "asr_raw": "请确认斯坦索姆的入口位置", "corrected": "请确认斯坦索姆的入口位置", "expected": "A"}
+{"id": 548, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往通灵学院", "corrected": "这个任务需要前往通灵学院", "expected": "A"}
+{"id": 549, "category": "魔兽世界地图名", "asr_raw": "血色修道院的怪物等级比较高", "corrected": "血色修道院的怪物等级比较高", "expected": "A"}
+{"id": 550, "category": "魔兽世界地图名", "asr_raw": "团队在哀嚎洞穴门口集合", "corrected": "团队在哀嚎洞穴门口集合", "expected": "A"}
+{"id": 551, "category": "魔兽世界地图名", "asr_raw": "请检查怒焰裂谷的地图标记", "corrected": "请检查怒焰裂谷的地图标记", "expected": "A"}
+{"id": 552, "category": "魔兽世界地图名", "asr_raw": "我们从诺莫瑞根坐船过去", "corrected": "我们从诺莫瑞根坐船过去", "expected": "A"}
+{"id": 553, "category": "魔兽世界地图名", "asr_raw": "我们先去奥达曼集合", "corrected": "我们先去奥达曼集合", "expected": "A"}
+{"id": 554, "category": "魔兽世界地图名", "asr_raw": "沉没神庙的飞行点已经开了", "corrected": "沉没神庙的飞行点已经开了", "expected": "A"}
+{"id": 555, "category": "魔兽世界地图名", "asr_raw": "请确认吉尔尼斯的入口位置", "corrected": "请确认吉尔尼斯的入口位置", "expected": "A"}
+{"id": 556, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往暮光高地", "corrected": "这个任务需要前往暮光高地", "expected": "A"}
+{"id": 557, "category": "魔兽世界地图名", "asr_raw": "大漩涡的怪物等级比较高", "corrected": "大漩涡的怪物等级比较高", "expected": "A"}
+{"id": 558, "category": "魔兽世界地图名", "asr_raw": "团队在深岩之洲门口集合", "corrected": "团队在深岩之洲门口集合", "expected": "A"}
+{"id": 559, "category": "魔兽世界地图名", "asr_raw": "请检查格瑞姆巴托的地图标记", "corrected": "请检查格瑞姆巴托的地图标记", "expected": "A"}
+{"id": 560, "category": "魔兽世界地图名", "asr_raw": "我们从永恒之井坐船过去", "corrected": "我们从永恒之井坐船过去", "expected": "A"}
+{"id": 561, "category": "魔兽世界地图名", "asr_raw": "我们先去艾泽拉巳集合", "corrected": "我们先去艾泽拉斯集合", "expected": "A"}
+{"id": 562, "category": "魔兽世界地图名", "asr_raw": "东部汪国的飞行点已经开了", "corrected": "东部王国的飞行点已经开了", "expected": "A"}
+{"id": 563, "category": "魔兽世界地图名", "asr_raw": "请确认卡利姆躲的入口位置", "corrected": "请确认卡利姆多的入口位置", "expected": "A"}
+{"id": 564, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往诺森得", "corrected": "这个任务需要前往诺森德", "expected": "A"}
+{"id": 565, "category": "魔兽世界地图名", "asr_raw": "潘达利芽的怪物等级比较高", "corrected": "潘达利亚的怪物等级比较高", "expected": "A"}
+{"id": 566, "category": "魔兽世界地图名", "asr_raw": "团队在颇碎群岛门口集合", "corrected": "团队在破碎群岛门口集合", "expected": "A"}
+{"id": 567, "category": "魔兽世界地图名", "asr_raw": "请检查库尔提腊斯的地图标记", "corrected": "请检查库尔提拉斯的地图标记", "expected": "A"}
+{"id": 568, "category": "魔兽世界地图名", "asr_raw": "我们从赞打拉坐船过去", "corrected": "我们从赞达拉坐船过去", "expected": "A"}
+{"id": 569, "category": "魔兽世界地图名", "asr_raw": "我们先去暗影节集合", "corrected": "我们先去暗影界集合", "expected": "A"}
+{"id": 570, "category": "魔兽世界地图名", "asr_raw": "巨龙群刀的飞行点已经开了", "corrected": "巨龙群岛的飞行点已经开了", "expected": "A"}
+{"id": 571, "category": "魔兽世界地图名", "asr_raw": "请确认爆风城的入口位置", "corrected": "请确认暴风城的入口位置", "expected": "A"}
+{"id": 572, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往奥格锐玛", "corrected": "这个任务需要前往奥格瑞玛", "expected": "A"}
+{"id": 573, "category": "魔兽世界地图名", "asr_raw": "贴炉堡的怪物等级比较高", "corrected": "铁炉堡的怪物等级比较高", "expected": "A"}
+{"id": 574, "category": "魔兽世界地图名", "asr_raw": "团队在大纳苏斯门口集合", "corrected": "团队在达纳苏斯门口集合", "expected": "A"}
+{"id": 575, "category": "魔兽世界地图名", "asr_raw": "请检查雷汀崖的地图标记", "corrected": "请检查雷霆崖的地图标记", "expected": "A"}
+{"id": 576, "category": "魔兽世界地图名", "asr_raw": "我们从幽暗撑坐船过去", "corrected": "我们从幽暗城坐船过去", "expected": "A"}
+{"id": 577, "category": "魔兽世界地图名", "asr_raw": "银月称的飞行点已经开了", "corrected": "银月城的飞行点已经开了", "expected": "A"}
+{"id": 578, "category": "魔兽世界地图名", "asr_raw": "请确认埃梭达的入口位置", "corrected": "请确认埃索达的入口位置", "expected": "A"}
+{"id": 579, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往打拉然", "corrected": "这个任务需要前往达拉然", "expected": "A"}
+{"id": 580, "category": "魔兽世界地图名", "asr_raw": "沙塔死的怪物等级比较高", "corrected": "沙塔斯的怪物等级比较高", "expected": "A"}
+{"id": 581, "category": "魔兽世界地图名", "asr_raw": "团队在瓦饵莎拉门口集合", "corrected": "团队在瓦尔莎拉门口集合", "expected": "A"}
+{"id": 582, "category": "魔兽世界地图名", "asr_raw": "请检查苏腊玛的地图标记", "corrected": "请检查苏拉玛的地图标记", "expected": "A"}
+{"id": 583, "category": "魔兽世界地图名", "asr_raw": "我们从阿苏钠坐船过去", "corrected": "我们从阿苏纳坐船过去", "expected": "A"}
+{"id": 584, "category": "魔兽世界地图名", "asr_raw": "我们先去指高岭集合", "corrected": "我们先去至高岭集合", "expected": "A"}
+{"id": 585, "category": "魔兽世界地图名", "asr_raw": "风暴下湾的飞行点已经开了", "corrected": "风暴峡湾的飞行点已经开了", "expected": "A"}
+{"id": 586, "category": "魔兽世界地图名", "asr_raw": "请确认嚎风峡完的入口位置", "corrected": "请确认嚎风峡湾的入口位置", "expected": "A"}
+{"id": 587, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往晶铬森林", "corrected": "这个任务需要前往晶歌森林", "expected": "A"}
+{"id": 588, "category": "魔兽世界地图名", "asr_raw": "阿顾斯的怪物等级比较高", "corrected": "阿古斯的怪物等级比较高", "expected": "A"}
+{"id": 589, "category": "魔兽世界地图名", "asr_raw": "团队在翡翠梦经门口集合", "corrected": "团队在翡翠梦境门口集合", "expected": "A"}
+{"id": 590, "category": "魔兽世界地图名", "asr_raw": "请检查扎四卡拉的地图标记", "corrected": "请检查扎斯卡拉的地图标记", "expected": "A"}
+{"id": 591, "category": "魔兽世界地图名", "asr_raw": "我们从祖达洒坐船过去", "corrected": "我们从祖达萨坐船过去", "expected": "A"}
+{"id": 592, "category": "魔兽世界地图名", "asr_raw": "我们先去纳姊米尔集合", "corrected": "我们先去纳兹米尔集合", "expected": "A"}
+{"id": 593, "category": "魔兽世界地图名", "asr_raw": "德鲁斯特娃的飞行点已经开了", "corrected": "德鲁斯特瓦的飞行点已经开了", "expected": "A"}
+{"id": 594, "category": "魔兽世界地图名", "asr_raw": "请确认魏克雷斯的入口位置", "corrected": "请确认维克雷斯的入口位置", "expected": "A"}
+{"id": 595, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往打萨罗", "corrected": "这个任务需要前往达萨罗", "expected": "A"}
+{"id": 596, "category": "魔兽世界地图名", "asr_raw": "伯拉勒私的怪物等级比较高", "corrected": "伯拉勒斯的怪物等级比较高", "expected": "A"}
+{"id": 597, "category": "魔兽世界地图名", "asr_raw": "团队在地冤孢林门口集合", "corrected": "团队在地渊孢林门口集合", "expected": "A"}
+{"id": 598, "category": "魔兽世界地图名", "asr_raw": "请检查泪文德斯的地图标记", "corrected": "请检查雷文德斯的地图标记", "expected": "A"}
+{"id": 599, "category": "魔兽世界地图名", "asr_raw": "我们从晋圣堡垒坐船过去", "corrected": "我们从晋升堡垒坐船过去", "expected": "A"}
+{"id": 600, "category": "魔兽世界地图名", "asr_raw": "我们先去赎嘴大厅集合", "corrected": "我们先去赎罪大厅集合", "expected": "A"}
+{"id": 601, "category": "魔兽世界地图名", "asr_raw": "赤红深源的飞行点已经开了", "corrected": "赤红深渊的飞行点已经开了", "expected": "A"}
+{"id": 602, "category": "魔兽世界地图名", "asr_raw": "请确认心能大艇的入口位置", "corrected": "请确认心能大厅的入口位置", "expected": "A"}
+{"id": 603, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往通灵战钞", "corrected": "这个任务需要前往通灵战潮", "expected": "A"}
+{"id": 604, "category": "魔兽世界地图名", "asr_raw": "伤世剧场的怪物等级比较高", "corrected": "伤逝剧场的怪物等级比较高", "expected": "A"}
+{"id": 605, "category": "魔兽世界地图名", "asr_raw": "团队在榻扎维什门口集合", "corrected": "团队在塔扎维什门口集合", "expected": "A"}
+{"id": 606, "category": "魔兽世界地图名", "asr_raw": "请检查纳克萨麻斯的地图标记", "corrected": "请检查纳克萨玛斯的地图标记", "expected": "A"}
+{"id": 607, "category": "魔兽世界地图名", "asr_raw": "我们从奥毒尔坐船过去", "corrected": "我们从奥杜尔坐船过去", "expected": "A"}
+{"id": 608, "category": "魔兽世界地图名", "asr_raw": "我们先去冰冠堡类集合", "corrected": "我们先去冰冠堡垒集合", "expected": "A"}
+{"id": 609, "category": "魔兽世界地图名", "asr_raw": "喀拉赞的飞行点已经开了", "corrected": "卡拉赞的飞行点已经开了", "expected": "A"}
+{"id": 610, "category": "魔兽世界地图名", "asr_raw": "请确认铬鲁尔巢穴的入口位置", "corrected": "请确认格鲁尔巢穴的入口位置", "expected": "A"}
+{"id": 611, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往太阳之颈", "corrected": "这个任务需要前往太阳之井", "expected": "A"}
+{"id": 612, "category": "魔兽世界地图名", "asr_raw": "黑暗慎殿的怪物等级比较高", "corrected": "黑暗神殿的怪物等级比较高", "expected": "A"}
+{"id": 613, "category": "魔兽世界地图名", "asr_raw": "团队在毒社神殿门口集合", "corrected": "团队在毒蛇神殿门口集合", "expected": "A"}
+{"id": 614, "category": "魔兽世界地图名", "asr_raw": "请检查风暴要赛的地图标记", "corrected": "请检查风暴要塞的地图标记", "expected": "A"}
+{"id": 615, "category": "魔兽世界地图名", "asr_raw": "我们从海加尔珊坐船过去", "corrected": "我们从海加尔山坐船过去", "expected": "A"}
+{"id": 616, "category": "魔兽世界地图名", "asr_raw": "我们先去祖阿慢集合", "corrected": "我们先去祖阿曼集合", "expected": "A"}
+{"id": 617, "category": "魔兽世界地图名", "asr_raw": "祖尔格拉簿的飞行点已经开了", "corrected": "祖尔格拉布的飞行点已经开了", "expected": "A"}
+{"id": 618, "category": "魔兽世界地图名", "asr_raw": "请确认凹妮克希亚的入口位置", "corrected": "请确认奥妮克希亚的入口位置", "expected": "A"}
+{"id": 619, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往玛剌顿", "corrected": "这个任务需要前往玛拉顿", "expected": "A"}
+{"id": 620, "category": "魔兽世界地图名", "asr_raw": "死亡矿精的怪物等级比较高", "corrected": "死亡矿井的怪物等级比较高", "expected": "A"}
+{"id": 621, "category": "魔兽世界地图名", "asr_raw": "团队在通灵战潮门口集合", "corrected": "团队在铜灵战潮门口集合", "expected": "C"}
+{"id": 622, "category": "魔兽世界地图名", "asr_raw": "请检查伤逝剧场的地图标记", "corrected": "请检查上逝剧场的地图标记", "expected": "C"}
+{"id": 623, "category": "魔兽世界地图名", "asr_raw": "我们从彼界坐船过去", "corrected": "我们从彼洁坐船过去", "expected": "C"}
+{"id": 624, "category": "魔兽世界地图名", "asr_raw": "我们先去塔扎维什集合", "corrected": "我们先去榻扎维什集合", "expected": "C"}
+{"id": 625, "category": "魔兽世界地图名", "asr_raw": "纳克萨玛斯的飞行点已经开了", "corrected": "纳咳萨玛斯的飞行点已经开了", "expected": "C"}
+{"id": 626, "category": "魔兽世界地图名", "asr_raw": "请确认奥杜尔的入口位置", "corrected": "请确认奥杜儿的入口位置", "expected": "C"}
+{"id": 627, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往冰冠堡垒", "corrected": "这个任务需要前往冰官堡垒", "expected": "C"}
+{"id": 628, "category": "魔兽世界地图名", "asr_raw": "卡拉赞的怪物等级比较高", "corrected": "卡拉暂的怪物等级比较高", "expected": "C"}
+{"id": 629, "category": "魔兽世界地图名", "asr_raw": "团队在格鲁尔巢穴门口集合", "corrected": "团队在格鲁尔巢靴门口集合", "expected": "C"}
+{"id": 630, "category": "魔兽世界地图名", "asr_raw": "请检查太阳之井的地图标记", "corrected": "请检查太仰之井的地图标记", "expected": "C"}
+{"id": 631, "category": "魔兽世界地图名", "asr_raw": "我们从黑暗神殿坐船过去", "corrected": "我们从黑按神殿坐船过去", "expected": "C"}
+{"id": 632, "category": "魔兽世界地图名", "asr_raw": "我们先去毒蛇神殿集合", "corrected": "我们先去毒设神殿集合", "expected": "C"}
+{"id": 633, "category": "魔兽世界地图名", "asr_raw": "风暴要塞的飞行点已经开了", "corrected": "风暴要腮的飞行点已经开了", "expected": "C"}
+{"id": 634, "category": "魔兽世界地图名", "asr_raw": "请确认海加尔山的入口位置", "corrected": "请确认海加耳山的入口位置", "expected": "C"}
+{"id": 635, "category": "魔兽世界地图名", "asr_raw": "这个任务需要前往祖阿曼", "corrected": "这个任务需要前往组阿曼", "expected": "C"}
+{"id": 636, "category": "魔兽世界地图名", "asr_raw": "祖尔格拉布的怪物等级比较高", "corrected": "祖二格拉布的怪物等级比较高", "expected": "C"}
+{"id": 637, "category": "魔兽世界地图名", "asr_raw": "团队在奥妮克希亚门口集合", "corrected": "团队在奥妮客希亚门口集合", "expected": "C"}
+{"id": 638, "category": "魔兽世界地图名", "asr_raw": "请检查玛拉顿的地图标记", "corrected": "请检查玛辣顿的地图标记", "expected": "C"}
+{"id": 639, "category": "魔兽世界地图名", "asr_raw": "我们从死亡矿井坐船过去", "corrected": "我们从死妄矿井坐船过去", "expected": "C"}
+{"id": 640, "category": "魔兽世界地图名", "asr_raw": "我们先去黑翼之巢集合", "corrected": "我们先去黑翼之吵集合", "expected": "C"}
+{"id": 641, "category": "魔兽世界NPC名", "asr_raw": "阿尔萨斯是这个版本的重要角色", "corrected": "阿尔萨斯是这个版本的重要角色", "expected": "A"}
+{"id": 642, "category": "魔兽世界NPC名", "asr_raw": "请确认吉安娜的任务线", "corrected": "请确认吉安娜的任务线", "expected": "A"}
+{"id": 643, "category": "魔兽世界NPC名", "asr_raw": "团队需要在乌瑟尔面前集合", "corrected": "团队需要在乌瑟尔面前集合", "expected": "A"}
+{"id": 644, "category": "魔兽世界NPC名", "asr_raw": "希尔瓦娜斯的装备掉落需要统计", "corrected": "希尔瓦娜斯的装备掉落需要统计", "expected": "A"}
+{"id": 645, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和伊利丹有关", "corrected": "这个剧情和伊利丹有关", "expected": "A"}
+{"id": 646, "category": "魔兽世界NPC名", "asr_raw": "请检查凯尔萨斯的技能说明", "corrected": "请检查凯尔萨斯的技能说明", "expected": "A"}
+{"id": 647, "category": "魔兽世界NPC名", "asr_raw": "萨格拉斯位于地图的北侧", "corrected": "萨格拉斯位于地图的北侧", "expected": "A"}
+{"id": 648, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败安度因", "corrected": "我们需要先击败安度因", "expected": "A"}
+{"id": 649, "category": "魔兽世界NPC名", "asr_raw": "瓦里安是这个版本的重要角色", "corrected": "瓦里安是这个版本的重要角色", "expected": "A"}
+{"id": 650, "category": "魔兽世界NPC名", "asr_raw": "请确认加尔鲁什的任务线", "corrected": "请确认加尔鲁什的任务线", "expected": "A"}
+{"id": 651, "category": "魔兽世界NPC名", "asr_raw": "团队需要在玛法里奥面前集合", "corrected": "团队需要在玛法里奥面前集合", "expected": "A"}
+{"id": 652, "category": "魔兽世界NPC名", "asr_raw": "泰兰德的装备掉落需要统计", "corrected": "泰兰德的装备掉落需要统计", "expected": "A"}
+{"id": 653, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和萨尔有关", "corrected": "这个剧情和萨尔有关", "expected": "A"}
+{"id": 654, "category": "魔兽世界NPC名", "asr_raw": "请检查格罗玛什的技能说明", "corrected": "请检查格罗玛什的技能说明", "expected": "A"}
+{"id": 655, "category": "魔兽世界NPC名", "asr_raw": "杜隆坦位于地图的北侧", "corrected": "杜隆坦位于地图的北侧", "expected": "A"}
+{"id": 656, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败德雷克塔尔", "corrected": "我们需要先击败德雷克塔尔", "expected": "A"}
+{"id": 657, "category": "魔兽世界NPC名", "asr_raw": "古尔丹是这个版本的重要角色", "corrected": "古尔丹是这个版本的重要角色", "expected": "A"}
+{"id": 658, "category": "魔兽世界NPC名", "asr_raw": "请确认耐奥祖的任务线", "corrected": "请确认耐奥祖的任务线", "expected": "A"}
+{"id": 659, "category": "魔兽世界NPC名", "asr_raw": "团队需要在伊瑟拉面前集合", "corrected": "团队需要在伊瑟拉面前集合", "expected": "A"}
+{"id": 660, "category": "魔兽世界NPC名", "asr_raw": "阿莱克丝塔萨的装备掉落需要统计", "corrected": "阿莱克丝塔萨的装备掉落需要统计", "expected": "A"}
+{"id": 661, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和诺兹多姆有关", "corrected": "这个剧情和诺兹多姆有关", "expected": "A"}
+{"id": 662, "category": "魔兽世界NPC名", "asr_raw": "请检查卡雷苟斯的技能说明", "corrected": "请检查卡雷苟斯的技能说明", "expected": "A"}
+{"id": 663, "category": "魔兽世界NPC名", "asr_raw": "玛里苟斯位于地图的北侧", "corrected": "玛里苟斯位于地图的北侧", "expected": "A"}
+{"id": 664, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败奈萨里奥", "corrected": "我们需要先击败奈萨里奥", "expected": "A"}
+{"id": 665, "category": "魔兽世界NPC名", "asr_raw": "奥妮克希亚是这个版本的重要角色", "corrected": "奥妮克希亚是这个版本的重要角色", "expected": "A"}
+{"id": 666, "category": "魔兽世界NPC名", "asr_raw": "请确认拉格纳罗斯的任务线", "corrected": "请确认拉格纳罗斯的任务线", "expected": "A"}
+{"id": 667, "category": "魔兽世界NPC名", "asr_raw": "团队需要在克尔苏加德面前集合", "corrected": "团队需要在克尔苏加德面前集合", "expected": "A"}
+{"id": 668, "category": "魔兽世界NPC名", "asr_raw": "辛达苟萨的装备掉落需要统计", "corrected": "辛达苟萨的装备掉落需要统计", "expected": "A"}
+{"id": 669, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和巫妖王有关", "corrected": "这个剧情和巫妖王有关", "expected": "A"}
+{"id": 670, "category": "魔兽世界NPC名", "asr_raw": "请检查奥丁的技能说明", "corrected": "请检查奥丁的技能说明", "expected": "A"}
+{"id": 671, "category": "魔兽世界NPC名", "asr_raw": "赫娅位于地图的北侧", "corrected": "赫娅位于地图的北侧", "expected": "A"}
+{"id": 672, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败沃金", "corrected": "我们需要先击败沃金", "expected": "A"}
+{"id": 673, "category": "魔兽世界NPC名", "asr_raw": "加兹鲁维是这个版本的重要角色", "corrected": "加兹鲁维是这个版本的重要角色", "expected": "A"}
+{"id": 674, "category": "魔兽世界NPC名", "asr_raw": "请确认梅卡托克的任务线", "corrected": "请确认梅卡托克的任务线", "expected": "A"}
+{"id": 675, "category": "魔兽世界NPC名", "asr_raw": "团队需要在塔兰吉面前集合", "corrected": "团队需要在塔兰吉面前集合", "expected": "A"}
+{"id": 676, "category": "魔兽世界NPC名", "asr_raw": "莉亚德琳的装备掉落需要统计", "corrected": "莉亚德琳的装备掉落需要统计", "expected": "A"}
+{"id": 677, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和考雷斯特拉兹有关", "corrected": "这个剧情和考雷斯特拉兹有关", "expected": "A"}
+{"id": 678, "category": "魔兽世界NPC名", "asr_raw": "请检查萨鲁法尔的技能说明", "corrected": "请检查萨鲁法尔的技能说明", "expected": "A"}
+{"id": 679, "category": "魔兽世界NPC名", "asr_raw": "克罗米位于地图的北侧", "corrected": "克罗米位于地图的北侧", "expected": "A"}
+{"id": 680, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败索拉查", "corrected": "我们需要先击败索拉查", "expected": "A"}
+{"id": 681, "category": "魔兽世界NPC名", "asr_raw": "罗宁是这个版本的重要角色", "corrected": "罗宁是这个版本的重要角色", "expected": "A"}
+{"id": 682, "category": "魔兽世界NPC名", "asr_raw": "请确认格鲁尔的任务线", "corrected": "请确认格鲁尔的任务线", "expected": "A"}
+{"id": 683, "category": "魔兽世界NPC名", "asr_raw": "团队需要在祖尔金面前集合", "corrected": "团队需要在祖尔金面前集合", "expected": "A"}
+{"id": 684, "category": "魔兽世界NPC名", "asr_raw": "基尔加丹的装备掉落需要统计", "corrected": "基尔加丹的装备掉落需要统计", "expected": "A"}
+{"id": 685, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和阿克蒙德有关", "corrected": "这个剧情和阿克蒙德有关", "expected": "A"}
+{"id": 686, "category": "魔兽世界NPC名", "asr_raw": "请检查玛瑟里顿的技能说明", "corrected": "请检查玛瑟里顿的技能说明", "expected": "A"}
+{"id": 687, "category": "魔兽世界NPC名", "asr_raw": "瓦丝琪位于地图的北侧", "corrected": "瓦丝琪位于地图的北侧", "expected": "A"}
+{"id": 688, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败阿纳克洛斯", "corrected": "我们需要先击败阿纳克洛斯", "expected": "A"}
+{"id": 689, "category": "魔兽世界NPC名", "asr_raw": "萨维斯是这个版本的重要角色", "corrected": "萨维斯是这个版本的重要角色", "expected": "A"}
+{"id": 690, "category": "魔兽世界NPC名", "asr_raw": "请确认奈法利安的任务线", "corrected": "请确认奈法利安的任务线", "expected": "A"}
+{"id": 691, "category": "魔兽世界NPC名", "asr_raw": "团队需要在萨弗隆面前集合", "corrected": "团队需要在萨弗隆面前集合", "expected": "A"}
+{"id": 692, "category": "魔兽世界NPC名", "asr_raw": "先驱者的装备掉落需要统计", "corrected": "先驱者的装备掉落需要统计", "expected": "A"}
+{"id": 693, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和克洛玛古斯有关", "corrected": "这个剧情和克洛玛古斯有关", "expected": "A"}
+{"id": 694, "category": "魔兽世界NPC名", "asr_raw": "请检查黑龙王的技能说明", "corrected": "请检查黑龙王的技能说明", "expected": "A"}
+{"id": 695, "category": "魔兽世界NPC名", "asr_raw": "死亡之翼位于地图的北侧", "corrected": "死亡之翼位于地图的北侧", "expected": "A"}
+{"id": 696, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败阿尔萨斯王", "corrected": "我们需要先击败阿尔萨斯王", "expected": "A"}
+{"id": 697, "category": "魔兽世界NPC名", "asr_raw": "珍娜是这个版本的重要角色", "corrected": "珍娜是这个版本的重要角色", "expected": "A"}
+{"id": 698, "category": "魔兽世界NPC名", "asr_raw": "请确认普劳德摩尔的任务线", "corrected": "请确认普劳德摩尔的任务线", "expected": "A"}
+{"id": 699, "category": "魔兽世界NPC名", "asr_raw": "团队需要在奥格瑞姆面前集合", "corrected": "团队需要在奥格瑞姆面前集合", "expected": "A"}
+{"id": 700, "category": "魔兽世界NPC名", "asr_raw": "古罗姆的装备掉落需要统计", "corrected": "古罗姆的装备掉落需要统计", "expected": "A"}
+{"id": 701, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和卡加斯有关", "corrected": "这个剧情和卡加斯有关", "expected": "A"}
+{"id": 702, "category": "魔兽世界NPC名", "asr_raw": "请检查卡德加的技能说明", "corrected": "请检查卡德加的技能说明", "expected": "A"}
+{"id": 703, "category": "魔兽世界NPC名", "asr_raw": "莫德雷斯位于地图的北侧", "corrected": "莫德雷斯位于地图的北侧", "expected": "A"}
+{"id": 704, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败库尔提拉斯", "corrected": "我们需要先击败库尔提拉斯", "expected": "A"}
+{"id": 705, "category": "魔兽世界NPC名", "asr_raw": "艾萨拉女王是这个版本的重要角色", "corrected": "艾萨拉女王是这个版本的重要角色", "expected": "A"}
+{"id": 706, "category": "魔兽世界NPC名", "asr_raw": "请确认艾萨拉的任务线", "corrected": "请确认艾萨拉的任务线", "expected": "A"}
+{"id": 707, "category": "魔兽世界NPC名", "asr_raw": "团队需要在洛萨面前集合", "corrected": "团队需要在洛萨面前集合", "expected": "A"}
+{"id": 708, "category": "魔兽世界NPC名", "asr_raw": "图拉扬的装备掉落需要统计", "corrected": "图拉扬的装备掉落需要统计", "expected": "A"}
+{"id": 709, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和阿达尔有关", "corrected": "这个剧情和阿达尔有关", "expected": "A"}
+{"id": 710, "category": "魔兽世界NPC名", "asr_raw": "请检查维伦的技能说明", "corrected": "请检查维伦的技能说明", "expected": "A"}
+{"id": 711, "category": "魔兽世界NPC名", "asr_raw": "诺布多位于地图的北侧", "corrected": "诺布多位于地图的北侧", "expected": "A"}
+{"id": 712, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败穆戈尔", "corrected": "我们需要先击败穆戈尔", "expected": "A"}
+{"id": 713, "category": "魔兽世界NPC名", "asr_raw": "请确认阿尔萨斯的任务线", "corrected": "请确认阿尔萨斯的任务线", "expected": "A"}
+{"id": 714, "category": "魔兽世界NPC名", "asr_raw": "团队需要在吉安娜面前集合", "corrected": "团队需要在吉安娜面前集合", "expected": "A"}
+{"id": 715, "category": "魔兽世界NPC名", "asr_raw": "乌瑟尔的装备掉落需要统计", "corrected": "乌瑟尔的装备掉落需要统计", "expected": "A"}
+{"id": 716, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和希尔瓦娜斯有关", "corrected": "这个剧情和希尔瓦娜斯有关", "expected": "A"}
+{"id": 717, "category": "魔兽世界NPC名", "asr_raw": "请检查伊利丹的技能说明", "corrected": "请检查伊利丹的技能说明", "expected": "A"}
+{"id": 718, "category": "魔兽世界NPC名", "asr_raw": "凯尔萨斯位于地图的北侧", "corrected": "凯尔萨斯位于地图的北侧", "expected": "A"}
+{"id": 719, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败萨格拉斯", "corrected": "我们需要先击败萨格拉斯", "expected": "A"}
+{"id": 720, "category": "魔兽世界NPC名", "asr_raw": "安度因是这个版本的重要角色", "corrected": "安度因是这个版本的重要角色", "expected": "A"}
+{"id": 721, "category": "魔兽世界NPC名", "asr_raw": "请确认阿尔撒斯的任务线", "corrected": "请确认阿尔萨斯的任务线", "expected": "A"}
+{"id": 722, "category": "魔兽世界NPC名", "asr_raw": "团队需要在集安娜面前集合", "corrected": "团队需要在吉安娜面前集合", "expected": "A"}
+{"id": 723, "category": "魔兽世界NPC名", "asr_raw": "乌涩尔的装备掉落需要统计", "corrected": "乌瑟尔的装备掉落需要统计", "expected": "A"}
+{"id": 724, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和希尔瓦拿斯有关", "corrected": "这个剧情和希尔瓦娜斯有关", "expected": "A"}
+{"id": 725, "category": "魔兽世界NPC名", "asr_raw": "请检查伊利弹的技能说明", "corrected": "请检查伊利丹的技能说明", "expected": "A"}
+{"id": 726, "category": "魔兽世界NPC名", "asr_raw": "凯尔洒斯位于地图的北侧", "corrected": "凯尔萨斯位于地图的北侧", "expected": "A"}
+{"id": 727, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败萨格拉私", "corrected": "我们需要先击败萨格拉斯", "expected": "A"}
+{"id": 728, "category": "魔兽世界NPC名", "asr_raw": "氨度因是这个版本的重要角色", "corrected": "安度因是这个版本的重要角色", "expected": "A"}
+{"id": 729, "category": "魔兽世界NPC名", "asr_raw": "请确认瓦里胺的任务线", "corrected": "请确认瓦里安的任务线", "expected": "A"}
+{"id": 730, "category": "魔兽世界NPC名", "asr_raw": "团队需要在加尔鲁身面前集合", "corrected": "团队需要在加尔鲁什面前集合", "expected": "A"}
+{"id": 731, "category": "魔兽世界NPC名", "asr_raw": "玛乏里奥的装备掉落需要统计", "corrected": "玛法里奥的装备掉落需要统计", "expected": "A"}
+{"id": 732, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和泰兰的有关", "corrected": "这个剧情和泰兰德有关", "expected": "A"}
+{"id": 733, "category": "魔兽世界NPC名", "asr_raw": "请检查格螺玛什的技能说明", "corrected": "请检查格罗玛什的技能说明", "expected": "A"}
+{"id": 734, "category": "魔兽世界NPC名", "asr_raw": "赌隆坦位于地图的北侧", "corrected": "杜隆坦位于地图的北侧", "expected": "A"}
+{"id": 735, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败德雷克踏尔", "corrected": "我们需要先击败德雷克塔尔", "expected": "A"}
+{"id": 736, "category": "魔兽世界NPC名", "asr_raw": "古尔单是这个版本的重要角色", "corrected": "古尔丹是这个版本的重要角色", "expected": "A"}
+{"id": 737, "category": "魔兽世界NPC名", "asr_raw": "请确认耐奥族的任务线", "corrected": "请确认耐奥祖的任务线", "expected": "A"}
+{"id": 738, "category": "魔兽世界NPC名", "asr_raw": "团队需要在伊涩拉面前集合", "corrected": "团队需要在伊瑟拉面前集合", "expected": "A"}
+{"id": 739, "category": "魔兽世界NPC名", "asr_raw": "阿莱克斯塔萨的装备掉落需要统计", "corrected": "阿莱克丝塔萨的装备掉落需要统计", "expected": "A"}
+{"id": 740, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和挪兹多姆有关", "corrected": "这个剧情和诺兹多姆有关", "expected": "A"}
+{"id": 741, "category": "魔兽世界NPC名", "asr_raw": "请检查卡累苟斯的技能说明", "corrected": "请检查卡雷苟斯的技能说明", "expected": "A"}
+{"id": 742, "category": "魔兽世界NPC名", "asr_raw": "玛力苟斯位于地图的北侧", "corrected": "玛里苟斯位于地图的北侧", "expected": "A"}
+{"id": 743, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败乃萨里奥", "corrected": "我们需要先击败奈萨里奥", "expected": "A"}
+{"id": 744, "category": "魔兽世界NPC名", "asr_raw": "奥妮克希衙是这个版本的重要角色", "corrected": "奥妮克希亚是这个版本的重要角色", "expected": "A"}
+{"id": 745, "category": "魔兽世界NPC名", "asr_raw": "请确认拉格拿罗斯的任务线", "corrected": "请确认拉格纳罗斯的任务线", "expected": "A"}
+{"id": 746, "category": "魔兽世界NPC名", "asr_raw": "团队需要在克二苏加德面前集合", "corrected": "团队需要在克尔苏加德面前集合", "expected": "A"}
+{"id": 747, "category": "魔兽世界NPC名", "asr_raw": "辛达狗萨的装备掉落需要统计", "corrected": "辛达苟萨的装备掉落需要统计", "expected": "A"}
+{"id": 748, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和雾妖王有关", "corrected": "这个剧情和巫妖王有关", "expected": "A"}
+{"id": 749, "category": "魔兽世界NPC名", "asr_raw": "请检查甲兹鲁维的技能说明", "corrected": "请检查加兹鲁维的技能说明", "expected": "A"}
+{"id": 750, "category": "魔兽世界NPC名", "asr_raw": "梅卡托课位于地图的北侧", "corrected": "梅卡托克位于地图的北侧", "expected": "A"}
+{"id": 751, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败塔兰既", "corrected": "我们需要先击败塔兰吉", "expected": "A"}
+{"id": 752, "category": "魔兽世界NPC名", "asr_raw": "莉亚德鳞是这个版本的重要角色", "corrected": "莉亚德琳是这个版本的重要角色", "expected": "A"}
+{"id": 753, "category": "魔兽世界NPC名", "asr_raw": "请确认考垒斯特拉兹的任务线", "corrected": "请确认考雷斯特拉兹的任务线", "expected": "A"}
+{"id": 754, "category": "魔兽世界NPC名", "asr_raw": "团队需要在洒鲁法尔面前集合", "corrected": "团队需要在萨鲁法尔面前集合", "expected": "A"}
+{"id": 755, "category": "魔兽世界NPC名", "asr_raw": "颗罗米的装备掉落需要统计", "corrected": "克罗米的装备掉落需要统计", "expected": "A"}
+{"id": 756, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和索蜡查有关", "corrected": "这个剧情和索拉查有关", "expected": "A"}
+{"id": 757, "category": "魔兽世界NPC名", "asr_raw": "请检查格鲁儿的技能说明", "corrected": "请检查格鲁尔的技能说明", "expected": "A"}
+{"id": 758, "category": "魔兽世界NPC名", "asr_raw": "祖尔今位于地图的北侧", "corrected": "祖尔金位于地图的北侧", "expected": "A"}
+{"id": 759, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败集尔加丹", "corrected": "我们需要先击败基尔加丹", "expected": "A"}
+{"id": 760, "category": "魔兽世界NPC名", "asr_raw": "阿磕蒙德是这个版本的重要角色", "corrected": "阿克蒙德是这个版本的重要角色", "expected": "A"}
+{"id": 761, "category": "魔兽世界NPC名", "asr_raw": "请确认玛瑟梨顿的任务线", "corrected": "请确认玛瑟里顿的任务线", "expected": "A"}
+{"id": 762, "category": "魔兽世界NPC名", "asr_raw": "团队需要在瓦丝期面前集合", "corrected": "团队需要在瓦丝琪面前集合", "expected": "A"}
+{"id": 763, "category": "魔兽世界NPC名", "asr_raw": "阿纳克罗斯的装备掉落需要统计", "corrected": "阿纳克洛斯的装备掉落需要统计", "expected": "A"}
+{"id": 764, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和萨胃斯有关", "corrected": "这个剧情和萨维斯有关", "expected": "A"}
+{"id": 765, "category": "魔兽世界NPC名", "asr_raw": "请检查奈法利岸的技能说明", "corrected": "请检查奈法利安的技能说明", "expected": "A"}
+{"id": 766, "category": "魔兽世界NPC名", "asr_raw": "洒弗隆位于地图的北侧", "corrected": "萨弗隆位于地图的北侧", "expected": "A"}
+{"id": 767, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败先驱浙", "corrected": "我们需要先击败先驱者", "expected": "A"}
+{"id": 768, "category": "魔兽世界NPC名", "asr_raw": "克洛妈古斯是这个版本的重要角色", "corrected": "克洛玛古斯是这个版本的重要角色", "expected": "A"}
+{"id": 769, "category": "魔兽世界NPC名", "asr_raw": "请确认黑龙亡的任务线", "corrected": "请确认黑龙王的任务线", "expected": "A"}
+{"id": 770, "category": "魔兽世界NPC名", "asr_raw": "团队需要在司亡之翼面前集合", "corrected": "团队需要在死亡之翼面前集合", "expected": "A"}
+{"id": 771, "category": "魔兽世界NPC名", "asr_raw": "阿尔洒斯王的装备掉落需要统计", "corrected": "阿尔萨斯王的装备掉落需要统计", "expected": "A"}
+{"id": 772, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和普劳德摩儿有关", "corrected": "这个剧情和普劳德摩尔有关", "expected": "A"}
+{"id": 773, "category": "魔兽世界NPC名", "asr_raw": "请检查奥格锐姆的技能说明", "corrected": "请检查奥格瑞姆的技能说明", "expected": "A"}
+{"id": 774, "category": "魔兽世界NPC名", "asr_raw": "古络姆位于地图的北侧", "corrected": "古罗姆位于地图的北侧", "expected": "A"}
+{"id": 775, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败卡架斯", "corrected": "我们需要先击败卡加斯", "expected": "A"}
+{"id": 776, "category": "魔兽世界NPC名", "asr_raw": "卡得加是这个版本的重要角色", "corrected": "卡德加是这个版本的重要角色", "expected": "A"}
+{"id": 777, "category": "魔兽世界NPC名", "asr_raw": "请确认莫的雷斯的任务线", "corrected": "请确认莫德雷斯的任务线", "expected": "A"}
+{"id": 778, "category": "魔兽世界NPC名", "asr_raw": "团队需要在库尔提啦斯面前集合", "corrected": "团队需要在库尔提拉斯面前集合", "expected": "A"}
+{"id": 779, "category": "魔兽世界NPC名", "asr_raw": "艾洒拉女王的装备掉落需要统计", "corrected": "艾萨拉女王的装备掉落需要统计", "expected": "A"}
+{"id": 780, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和艾萨腊有关", "corrected": "这个剧情和艾萨拉有关", "expected": "A"}
+{"id": 781, "category": "魔兽世界NPC名", "asr_raw": "请检查阿达尔的技能说明", "corrected": "请检查阿达耳的技能说明", "expected": "C"}
+{"id": 782, "category": "魔兽世界NPC名", "asr_raw": "维伦位于地图的北侧", "corrected": "味伦位于地图的北侧", "expected": "C"}
+{"id": 783, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败诺布多", "corrected": "我们需要先击败挪布多", "expected": "C"}
+{"id": 784, "category": "魔兽世界NPC名", "asr_raw": "穆戈尔是这个版本的重要角色", "corrected": "穆戈儿是这个版本的重要角色", "expected": "C"}
+{"id": 785, "category": "魔兽世界NPC名", "asr_raw": "团队需要在阿尔萨斯面前集合", "corrected": "团队需要在阿尔萨私面前集合", "expected": "C"}
+{"id": 786, "category": "魔兽世界NPC名", "asr_raw": "吉安娜的装备掉落需要统计", "corrected": "几安娜的装备掉落需要统计", "expected": "C"}
+{"id": 787, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和乌瑟尔有关", "corrected": "这个剧情和乌涩尔有关", "expected": "C"}
+{"id": 788, "category": "魔兽世界NPC名", "asr_raw": "请检查希尔瓦娜斯的技能说明", "corrected": "请检查熙尔瓦娜斯的技能说明", "expected": "C"}
+{"id": 789, "category": "魔兽世界NPC名", "asr_raw": "伊利丹位于地图的北侧", "corrected": "以利丹位于地图的北侧", "expected": "C"}
+{"id": 790, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败凯尔萨斯", "corrected": "我们需要先击败凯尔洒斯", "expected": "C"}
+{"id": 791, "category": "魔兽世界NPC名", "asr_raw": "萨格拉斯是这个版本的重要角色", "corrected": "萨戈拉斯是这个版本的重要角色", "expected": "C"}
+{"id": 792, "category": "魔兽世界NPC名", "asr_raw": "请确认安度因的任务线", "corrected": "请确认氨度因的任务线", "expected": "C"}
+{"id": 793, "category": "魔兽世界NPC名", "asr_raw": "团队需要在瓦里安面前集合", "corrected": "团队需要在瓦里鞍面前集合", "expected": "C"}
+{"id": 794, "category": "魔兽世界NPC名", "asr_raw": "加尔鲁什的装备掉落需要统计", "corrected": "驾尔鲁什的装备掉落需要统计", "expected": "C"}
+{"id": 795, "category": "魔兽世界NPC名", "asr_raw": "这个剧情和玛法里奥有关", "corrected": "这个剧情和妈法里奥有关", "expected": "C"}
+{"id": 796, "category": "魔兽世界NPC名", "asr_raw": "请检查泰兰德的技能说明", "corrected": "请检查泰蓝德的技能说明", "expected": "C"}
+{"id": 797, "category": "魔兽世界NPC名", "asr_raw": "萨尔位于地图的北侧", "corrected": "萨饵位于地图的北侧", "expected": "C"}
+{"id": 798, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败格罗玛什", "corrected": "我们需要先击败格罗玛深", "expected": "C"}
+{"id": 799, "category": "魔兽世界NPC名", "asr_raw": "杜隆坦是这个版本的重要角色", "corrected": "赌隆坦是这个版本的重要角色", "expected": "C"}
+{"id": 800, "category": "魔兽世界NPC名", "asr_raw": "请确认德雷克塔尔的任务线", "corrected": "请确认得雷克塔尔的任务线", "expected": "C"}

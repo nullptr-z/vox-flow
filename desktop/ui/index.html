@@ -35,6 +35,13 @@
               <path d="M20 16.5a4.5 4.5 0 0 0-2.6-8.2A6 6 0 0 0 5.7 9.6 4 4 0 0 0 6 17.5h1" />
             </svg>
           </button>
+          <button id="mobileQrBtn" class="icon-btn" title="手机麦克风二维码" hidden>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" />
+              <rect x="3" y="14" width="7" height="7" rx="1" /><path d="M14 14h3v3h-3z" />
+              <path d="M20 14v3" /><path d="M14 20h3" /><path d="M20 20h.01" />
+            </svg>
+          </button>
           <button id="settingsBtn" class="icon-btn" title="设置">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3" />
@@ -43,6 +50,20 @@
           </button>
         </div>
       </header>
+
+      <div id="mobileQrPop" class="qr-pop" hidden>
+        <div class="qr-pop-head">
+          <span class="qr-pop-title">手机麦克风</span>
+          <button id="mobileQrClose" class="qr-pop-close" type="button" title="关闭">×</button>
+        </div>
+        <div class="qr-pop-grid">
+          <div class="qr-pop-item">
+            <div id="mobileQrUrl" class="main-qr"></div>
+            <span class="main-qr-label">扫码打开收音页</span>
+          </div>
+        </div>
+        <div class="qr-pop-foot">手机与电脑连同一 Wi-Fi · 保持亮屏<br />浏览器提示证书不安全时点「继续访问」即可</div>
+      </div>
 
       <div class="modebar" role="tablist" title="交互模式">
         <button class="seg-btn" data-mode="hold" role="tab">按住说话</button>
@@ -202,12 +223,39 @@
                     <span class="slider"></span>
                   </label>
                 </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">模型·纠错</span>
+                    <span class="setting-note">用本地中文语言模型结合上下文修正整句中的同音字（如「公圆」→「公园」、「视屏会议」→「视频会议」），只做同音替换、不改写内容；需先在「模型文件」中下载约 99MB 纠错模型，未安装时自动跳过</span>
+                  </div>
+                  <label class="switch" title="使用语言模型做上下文同音纠错">
+                    <input type="checkbox" id="zhLmCorrect" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
                 <div class="modal-subtitle">热词场景（可多选，首次开启自动下载词库）</div>
                 <div id="hotwordPackList"></div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">最近专名记忆</span>
+                    <span class="setting-note">本次运行内记住最近说过的、且已存在于启用词库中的专名，只用于候选排序，不记录任意 ASR 名词；切换热词包或关闭时自动清空，默认关闭</span>
+                  </div>
+                  <label class="switch" title="会话内最近专名优先">
+                    <input type="checkbox" id="recentHotwords" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">清空最近专名</span>
+                    <span class="setting-note">立即清除本次运行已经记住的专名，不修改词库和自定义热词</span>
+                  </div>
+                  <button id="clearRecentHotwords" class="link-btn" type="button">清空</button>
+                </div>
                 <div class="hotword-custom">
                   <div class="setting-info">
                     <span class="setting-label">自定义热词</span>
-                    <span class="setting-note">每行一个，也支持用逗号、顿号分隔（最多 200 个）。少量词条会在转写前作为引导词传给 Whisper（建议控制在 10 个以内）；4 个汉字及以上的词条还会参与转写后的拼音纠错</span>
+                    <span class="setting-note">每行一个，也支持用逗号、顿号分隔（最多 200 个）。少量词条会在 Whisper 引擎下作为引导词传给模型（建议控制在 10 个以内）；4 个汉字及以上的词条还会参与转写后的拼音纠错</span>
                   </div>
                   <textarea id="customHotwords" class="mini-input hotword-textarea" rows="3" placeholder="例如：&#10;霜之哀伤&#10;纳斯利亚堡"></textarea>
                 </div>
@@ -251,10 +299,58 @@
                   <select id="sendDevice" class="mini-select device-select" title="发送按钮使用的输出设备"></select>
                 </div>
               </section>
+
+              <section class="modal-section">
+                <div class="modal-section-title">手机麦克风</div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">用手机当麦克风</span>
+                    <span class="setting-note">在电脑上开启局域网 HTTPS 小服务：手机浏览器打开页面后收音，电脑端转写（使用当前转写引擎）并把文字回显在手机上。收音时请让手机保持亮屏（浏览器锁屏后会停止麦克风）；电脑和手机需连同一个 Wi-Fi</span>
+                  </div>
+                  <label class="switch" title="开启手机麦克风服务">
+                    <input type="checkbox" id="mobileMic" />
+                    <span class="slider"></span>
+                  </label>
+                </div>
+                <div id="mobileBox" class="mobile-box" hidden>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <span class="setting-label">① 手机打开收音页（也可扫主界面二维码）</span>
+                      <code id="mobileUrl" class="mobile-url"></code>
+                    </div>
+                    <div class="setting-control">
+                      <button id="mobileCopyUrl" class="link-btn">复制</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <span class="setting-label">② 备用：安装根证书（一般不需要）</span>
+                      <code id="mobileCaUrl" class="mobile-url"></code>
+                      <span class="setting-note">多数浏览器在提示「证书不受信任」时点「继续访问」就能直接使用 ①，无需安装。若你的浏览器因此不让调用麦克风，再打开此地址下载证书，到系统设置里安装并信任（选「CA 证书」），只需一次</span>
+                    </div>
+                    <div class="setting-control">
+                      <button id="mobileCopyCa" class="link-btn">复制</button>
+                    </div>
+                  </div>
+                  <div id="mobileServerStatus" class="status"></div>
+                </div>
+              </section>
             </div>
 
             <div class="settings-panel" data-panel="models" hidden>
               <section class="modal-section">
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">转写引擎</span>
+                    <span class="setting-note">语音转文字使用的本地引擎。SenseVoice 中文识别更准、速度更快（约 228MB，需下载模型）；Whisper 可在下方选择 Medium / Large v3 Turbo 模型</span>
+                  </div>
+                  <div class="setting-control">
+                    <div class="engine-toggle" role="tablist" aria-label="转写引擎">
+                      <button class="stt-engine-btn" data-stt-engine="whisper" role="tab" aria-selected="true">Whisper</button>
+                      <button class="stt-engine-btn" data-stt-engine="sensevoice" role="tab" aria-selected="false">SenseVoice</button>
+                    </div>
+                  </div>
+                </div>
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">克隆引擎</span>
@@ -341,7 +437,7 @@
                 <div class="modal-section-head">
                   <div class="modal-section-title">模型文件</div>
                   <p class="modal-desc">
-                    首次使用需下载模型。默认勾选转写与当前克隆引擎所需的模型（Whisper + Qwen3-TTS 或 ZipVoice）；Whisper 默认 Medium，可选 Large v3 Turbo（约 547MB），装了可随时点「使用」切换；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
+                    首次使用需下载模型。默认勾选当前转写引擎与克隆引擎所需的模型；Whisper 默认 Medium，可选 Large v3 Turbo（约 547MB），SenseVoice 为中文专用模型（约 228MB），装了可随时点「使用」切换；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
                   </p>
                 </div>
                 <div class="setting-row">

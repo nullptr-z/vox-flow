@@ -52,7 +52,11 @@ pub struct AppState {
     pub(crate) recording: Mutex<Option<ActiveRecording>>,
     pub(crate) continuous: Mutex<Option<ContinuousSession>>,
     pub(crate) corpus_capture: Mutex<Option<ActiveCorpusCapture>>,
+    pub(crate) mobile: Mutex<Option<crate::mobile::MobileServer>>,
     pub(crate) model: Mutex<Option<CachedModel>>,
+    pub(crate) sensevoice_engine: Mutex<Option<(PathBuf, crate::sensevoice::Engine)>>,
+    pub(crate) zh_lm_engine: Mutex<Option<(PathBuf, crate::zh_lm::Engine)>>,
+    pub(crate) recent_terms: Mutex<crate::recent::RecentTerms>,
     pub(crate) zipvoice_engine: Mutex<Option<(PathBuf, crate::zipvoice::Engine)>>,
     pub(crate) qwen3_engine: Mutex<Option<(PathBuf, crate::qwen3tts::Engine)>>,
     pub(crate) piper_engine: Mutex<Option<(PathBuf, crate::piper::Engine)>>,
@@ -75,7 +79,11 @@ impl Default for AppState {
             recording: Mutex::new(None),
             continuous: Mutex::new(None),
             corpus_capture: Mutex::new(None),
+            mobile: Mutex::new(None),
             model: Mutex::new(None),
+            sensevoice_engine: Mutex::new(None),
+            zh_lm_engine: Mutex::new(None),
+            recent_terms: Mutex::new(crate::recent::RecentTerms::default()),
             zipvoice_engine: Mutex::new(None),
             qwen3_engine: Mutex::new(None),
             piper_engine: Mutex::new(None),
@@ -226,52 +234,285 @@ pub(crate) fn settle_status(app: &AppHandle, expected: &str) {
     emit_status(app, &state, next);
 }
 
+/// Check that a usable STT model is installed for the selected engine.
+pub(crate) fn ensure_stt_model(app: &AppHandle) -> Result<(), String> {
+    if crate::settings::stt_engine(app) == "sensevoice" {
+        crate::models::find_sensevoice(app).map(|_| ()).ok_or_else(|| {
+            "找不到 SenseVoice 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载".to_string()
+        })
+    } else {
+        find_model(app).map(|_| ())
+    }
+}
+
+/// Run `f` with the cached SenseVoice ONNX engine (loaded on first use).
+fn with_sensevoice_engine<T>(
+    app: &AppHandle,
+    state: &AppState,
+    f: impl FnOnce(&mut crate::sensevoice::Engine) -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = crate::models::find_sensevoice(app).ok_or_else(|| {
+        "找不到 SenseVoice 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载".to_string()
+    })?;
+    let mut guard = state
+        .sensevoice_engine
+        .lock()
+        .map_err(|_| "模型状态异常".to_string())?;
+    let need_load = match guard.as_ref() {
+        Some((cached_dir, _)) => cached_dir != &dir,
+        None => true,
+    };
+    if need_load {
+        let loaded = crate::sensevoice::Engine::load(&dir)?;
+        *guard = Some((dir.clone(), loaded));
+    }
+    let (_, engine) = guard
+        .as_mut()
+        .ok_or_else(|| "模型加载失败".to_string())?;
+    f(engine)
+}
+
+/// Run `f` with the cached Chinese sentence-correction ONNX engine (loaded on
+/// first use).
+fn with_zh_lm_engine<T>(
+    app: &AppHandle,
+    state: &AppState,
+    f: impl FnOnce(&mut crate::zh_lm::Engine) -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = crate::models::find_zh_lm(app)
+        .ok_or_else(|| "未安装中文句子纠错模型".to_string())?;
+    let mut guard = state
+        .zh_lm_engine
+        .lock()
+        .map_err(|_| "纠错模型状态异常".to_string())?;
+    let need_load = match guard.as_ref() {
+        Some((cached_dir, _)) => cached_dir != &dir,
+        None => true,
+    };
+    if need_load {
+        let loaded = crate::zh_lm::Engine::load(&dir)?;
+        *guard = Some((dir.clone(), loaded));
+    }
+    let (_, engine) = guard
+        .as_mut()
+        .ok_or_else(|| "纠错模型加载失败".to_string())?;
+    f(engine)
+}
+
+/// Optional second correction pass: context-aware homophone fixes with the
+/// local Chinese masked-LM model. Silently skipped when the model is not
+/// installed or disabled; failures never fail the transcription.
+fn apply_zh_lm(
+    app: &AppHandle,
+    state: &AppState,
+    tr: &mut Transcription,
+    glossary: &crate::correct::Glossary,
+    recent: &[String],
+) {
+    if tr.language.split(['-', '_']).next().unwrap_or("") != "zh" || tr.text.is_empty() {
+        return;
+    }
+    let enabled = state
+        .settings
+        .lock()
+        .map(|s| s.zh_lm_correct)
+        .unwrap_or(true);
+    if !enabled || crate::models::find_zh_lm(app).is_none() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let input = tr.text.clone();
+    let cancel = state.transcribe_cancel.clone();
+    let result = with_zh_lm_engine(app, state, |engine| {
+        engine.correct_with_recent(&input, Some(glossary), recent, Some(&cancel))
+    });
+    match result {
+        Ok(fixed) => {
+            if fixed != tr.text {
+                crate::diag::log(&format!(
+                    "zh-lm correction ({:.2}s): {} -> {}",
+                    started.elapsed().as_secs_f32(),
+                    tr.text,
+                    fixed
+                ));
+                tr.text = fixed;
+            } else {
+                crate::diag::log(&format!(
+                    "zh-lm: no change ({:.2}s)",
+                    started.elapsed().as_secs_f32()
+                ));
+            }
+        }
+        Err(e) => crate::diag::log(&format!("zh-lm skipped: {e}")),
+    }
+}
+
 pub(crate) fn transcribe_cached(
     app: &AppHandle,
     state: &AppState,
-    model_path: &Path,
     mono: &[f32],
     sample_rate: u32,
     language: &str,
     duration: f64,
 ) -> Result<Transcription, String> {
-    let ctx = {
-        let mut guard = state
-            .model
-            .lock()
-            .map_err(|_| "模型状态异常".to_string())?;
-        let need_load = match guard.as_ref() {
-            Some(cached) => cached.path != model_path,
-            None => true,
-        };
-        if need_load {
-            let loaded = crate::stt::load_context(model_path)?;
-            *guard = Some(CachedModel {
-                path: model_path.to_path_buf(),
-                ctx: Arc::new(loaded),
-            });
-        }
-        guard
-            .as_ref()
-            .map(|c| c.ctx.clone())
-            .ok_or_else(|| "模型加载失败".to_string())?
-    };
-    let (correct_zh, hotword_packs, custom_hotwords) = state
+    let (stt_engine, correct_zh, hotword_packs, custom_hotwords, recent_enabled) = state
         .settings
         .lock()
-        .map(|s| (s.zh_correct, s.hotword_packs.clone(), s.custom_hotwords.clone()))
-        .unwrap_or((true, Vec::new(), Vec::new()));
+        .map(|s| {
+            (
+                s.stt_engine.clone(),
+                s.zh_correct,
+                s.hotword_packs.clone(),
+                s.custom_hotwords.clone(),
+                s.recent_hotwords,
+            )
+        })
+        .unwrap_or((String::new(), true, Vec::new(), Vec::new(), false));
     let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
-    crate::stt::transcribe_with_ctx(
-        &ctx,
-        mono,
-        sample_rate,
-        language,
-        duration,
-        correct_zh,
-        &hotwords,
-        Some(state.transcribe_cancel.clone()),
-    )
+    let recent = if recent_enabled {
+        state
+            .recent_terms
+            .lock()
+            .map(|r| r.snapshot())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut result = if stt_engine == "sensevoice" {
+        with_sensevoice_engine(app, state, |engine| {
+            crate::sensevoice::transcribe_samples(
+                engine,
+                mono,
+                sample_rate,
+                language,
+                duration,
+                correct_zh,
+                &hotwords,
+                &recent,
+                Some(state.transcribe_cancel.clone()),
+            )
+        })
+    } else {
+        let model_path = find_model(app)?;
+        let ctx = {
+            let mut guard = state
+                .model
+                .lock()
+                .map_err(|_| "模型状态异常".to_string())?;
+            let need_load = match guard.as_ref() {
+                Some(cached) => cached.path != model_path,
+                None => true,
+            };
+            if need_load {
+                let loaded = crate::stt::load_context(&model_path)?;
+                *guard = Some(CachedModel {
+                    path: model_path.clone(),
+                    ctx: Arc::new(loaded),
+                });
+            }
+            guard
+                .as_ref()
+                .map(|c| c.ctx.clone())
+                .ok_or_else(|| "模型加载失败".to_string())?
+        };
+        crate::stt::transcribe_with_ctx(
+            &ctx,
+            mono,
+            sample_rate,
+            language,
+            duration,
+            correct_zh,
+            &hotwords,
+            &recent,
+            Some(state.transcribe_cancel.clone()),
+        )
+    };
+    finish_transcription(app, state, &mut result, &hotwords.glossary, recent_enabled);
+    result
+}
+
+fn finish_transcription(
+    app: &AppHandle,
+    state: &AppState,
+    result: &mut Result<Transcription, String>,
+    glossary: &crate::correct::Glossary,
+    recent_enabled: bool,
+) {
+    let Ok(tr) = result.as_mut() else { return };
+    let recent = if recent_enabled {
+        state
+            .recent_terms
+            .lock()
+            .map(|r| r.snapshot())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    apply_zh_lm(app, state, tr, glossary, &recent);
+    if recent_enabled {
+        if let Ok(mut recent) = state.recent_terms.lock() {
+            recent.observe_text(glossary, &tr.raw_text);
+        }
+    }
+}
+
+/// Transcribe an audio file with the currently selected STT engine.
+pub(crate) fn transcribe_audio_file(
+    app: &AppHandle,
+    state: &AppState,
+    audio_path: &Path,
+    language: &str,
+) -> Result<Transcription, String> {
+    let (stt_engine, correct_zh, hotword_packs, custom_hotwords, recent_enabled) = state
+        .settings
+        .lock()
+        .map(|s| {
+            (
+                s.stt_engine.clone(),
+                s.zh_correct,
+                s.hotword_packs.clone(),
+                s.custom_hotwords.clone(),
+                s.recent_hotwords,
+            )
+        })
+        .unwrap_or((String::new(), true, Vec::new(), Vec::new(), false));
+    let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
+    let recent = if recent_enabled {
+        state
+            .recent_terms
+            .lock()
+            .map(|r| r.snapshot())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    state.transcribe_cancel.store(false, Ordering::Relaxed);
+    let mut result = if stt_engine == "sensevoice" {
+        with_sensevoice_engine(app, state, |engine| {
+            crate::sensevoice::transcribe_file(
+                engine,
+                audio_path,
+                language,
+                correct_zh,
+                &hotwords,
+                &recent,
+                Some(state.transcribe_cancel.clone()),
+            )
+        })
+    } else {
+        let model = find_model(app)?;
+        crate::stt::transcribe_file(
+            &model,
+            audio_path,
+            language,
+            correct_zh,
+            &hotwords,
+            &recent,
+            Some(state.transcribe_cancel.clone()),
+        )
+    };
+    finish_transcription(app, state, &mut result, &hotwords.glossary, recent_enabled);
+    result
 }
 
 /// Run `f` with the cached ZipVoice ONNX engine (loaded on first use).

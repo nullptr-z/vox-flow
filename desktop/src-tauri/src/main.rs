@@ -8,7 +8,9 @@ mod continuous;
 mod corpus;
 mod correct;
 mod diag;
+mod eval_cli;
 mod hotwords;
+mod mobile;
 mod model_cmds;
 mod models;
 mod onnx;
@@ -17,12 +19,15 @@ mod piper_store;
 mod player;
 mod qwen3tts;
 mod recorder;
+mod recent;
 mod resample;
+mod sensevoice;
 mod settings;
 mod state;
 mod stt;
 mod tts;
 mod ui_cmds;
+mod zh_lm;
 mod zipvoice;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -36,6 +41,11 @@ use state::AppState;
 use ui_cmds::*;
 
 fn main() {
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    if cli_args.iter().any(|a| a == "--eval-correct") {
+        std::process::exit(eval_cli::run(&cli_args));
+    }
+
     let app = tauri::Builder::default()
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -84,6 +94,12 @@ fn main() {
                 if let Ok(mut guard) = state.settings.lock() {
                     *guard = loaded.clone();
                 };
+            }
+
+            if loaded.mobile_mic {
+                if let Err(e) = mobile::start(&handle) {
+                    eprintln!("启动手机麦克风服务失败: {e}");
+                }
             }
 
             {
@@ -164,6 +180,7 @@ fn main() {
             pick_audio,
             get_settings,
             save_settings,
+            clear_recent_hotwords,
             get_status,
             list_output_devices,
             list_input_devices,
@@ -204,7 +221,9 @@ fn main() {
             enroll_voice_from_corpus,
             preview_reference_text,
             open_corpus_dir,
-            open_voices_dir
+            open_voices_dir,
+            mobile_status,
+            mobile_qr
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

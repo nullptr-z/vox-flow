@@ -35,6 +35,9 @@ pub struct Segment {
 #[derive(Debug, Serialize)]
 pub struct Transcription {
     pub text: String,
+    /// Raw ASR text before deterministic/model correction. Used as trusted
+    /// evidence for recent-term observation.
+    pub raw_text: String,
     pub language: String,
     pub duration: f64,
     pub segments: Vec<Segment>,
@@ -176,6 +179,7 @@ pub fn transcribe_file(
     language: &str,
     correct_zh: bool,
     hotwords: &crate::hotwords::HotwordSet,
+    recent: &[String],
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     if !model_path.is_file() {
@@ -193,6 +197,7 @@ pub fn transcribe_file(
         duration,
         correct_zh,
         hotwords,
+        recent,
         cancel,
     )
 }
@@ -231,6 +236,7 @@ pub fn transcribe_samples(
     duration: f64,
     correct_zh: bool,
     hotwords: &crate::hotwords::HotwordSet,
+    recent: &[String],
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     let ctx = load_context(model_path)?;
@@ -242,6 +248,7 @@ pub fn transcribe_samples(
         duration,
         correct_zh,
         hotwords,
+        recent,
         cancel,
     )
 }
@@ -276,6 +283,7 @@ pub fn transcribe_with_ctx(
     duration: f64,
     correct_zh: bool,
     hotwords: &crate::hotwords::HotwordSet,
+    recent: &[String],
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     silence_whisper_logs();
@@ -376,11 +384,13 @@ pub fn transcribe_with_ctx(
     }
 
     let mut text = join_segments(&segments);
+    let raw_text = text.clone();
     if is_zh {
-        let fixed = crate::correct::correct_zh(
+        let fixed = crate::correct::correct_zh_with_recent(
             &text,
             correct_zh,
             Some(&hotwords.glossary),
+            recent,
         );
         if fixed != text {
             crate::diag::log(&format!("zh correction: {text} -> {fixed}"));
@@ -395,6 +405,7 @@ pub fn transcribe_with_ctx(
     ));
     Ok(Transcription {
         text,
+        raw_text,
         language: language.to_string(),
         duration,
         segments,
@@ -441,7 +452,7 @@ mod tests {
                 continue;
             }
             let t0 = Instant::now();
-            let res = transcribe_file(&model, &path, "zh", true, &crate::hotwords::HotwordSet::empty(), None).expect("transcribe failed");
+            let res = transcribe_file(&model, &path, "zh", true, &crate::hotwords::HotwordSet::empty(), &[], None).expect("transcribe failed");
             println!(
                 "{}: {:.1}s -> [{}] {:?}",
                 name,
@@ -470,6 +481,7 @@ mod tests {
             "zh",
             true,
             &crate::hotwords::HotwordSet::empty(),
+            &[],
             Some(flag),
         )
         .expect("transcription with an inactive cancel flag should succeed");
@@ -491,6 +503,7 @@ mod tests {
             "zh",
             true,
             &crate::hotwords::HotwordSet::empty(),
+            &[],
             Some(flag),
         )
         .expect_err("cancelled transcription should fail");

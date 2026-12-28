@@ -13,9 +13,12 @@ const state = {
     send_hotkey: "",
     language: "zh",
     whisper_model: "medium",
+    stt_engine: "whisper",
     zh_correct: true,
+    zh_lm_correct: true,
     hotword_packs: [],
     custom_hotwords: [],
+    recent_hotwords: false,
     voice: "",
     input_device: "",
     mode: "hold",
@@ -32,6 +35,7 @@ const state = {
     qwen3_repetition_penalty: 1.05,
     qwen3_subtalker_temperature: 0.9,
     qwen3_icl: false,
+    mobile_mic: true,
   },
   recording: false,
   starting: null,
@@ -152,6 +156,8 @@ function renderSettings() {
   $("language").value = s.language === "en" ? "en" : "zh";
   $("autoCopy").checked = s.auto_copy;
   if ($("zhCorrect")) $("zhCorrect").checked = s.zh_correct !== false;
+  if ($("zhLmCorrect")) $("zhLmCorrect").checked = s.zh_lm_correct !== false;
+  if ($("recentHotwords")) $("recentHotwords").checked = s.recent_hotwords === true;
   document.querySelectorAll("input[data-hotword-pack]").forEach((cb) => {
     cb.checked = (s.hotword_packs || []).includes(cb.dataset.hotwordPack);
   });
@@ -162,6 +168,7 @@ function renderSettings() {
   if ($("autoSend")) $("autoSend").checked = s.auto_send;
   updateOutputInfo();
   $("floatingToggle").checked = s.floating;
+  if ($("mobileMic")) $("mobileMic").checked = Boolean(s.mobile_mic);
   if ($("proxyPort")) $("proxyPort").value = s.proxy_port || "";
   const speed = Number(s.zipvoice_speed) || 0.92;
   if ($("zipvoiceSpeed")) $("zipvoiceSpeed").value = speed.toFixed(2);
@@ -182,6 +189,12 @@ function renderSettings() {
   const engine = s.clone_engine === "zipvoice" ? "zipvoice" : "qwen3";
   document.querySelectorAll(".engine-btn").forEach((b) => {
     const active = engine === b.dataset.engine;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  const sttEngine = s.stt_engine === "sensevoice" ? "sensevoice" : "whisper";
+  document.querySelectorAll(".stt-engine-btn").forEach((b) => {
+    const active = sttEngine === b.dataset.sttEngine;
     b.classList.toggle("active", active);
     b.setAttribute("aria-selected", active ? "true" : "false");
   });

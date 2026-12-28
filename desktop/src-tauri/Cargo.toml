@@ -31,6 +31,14 @@ unicode-normalization = "0.1"
 libloading = "0.9.1"
 pinyin = "0.11.0"
 jieba-rs = "0.12.1"
+axum = "0.8"
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
+rcgen = { version = "0.13", features = ["x509-parser"] }
+time = "0.3"
+getrandom = "0.3"
+tokio = { version = "1", features = ["rt", "net", "sync", "macros", "time"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }

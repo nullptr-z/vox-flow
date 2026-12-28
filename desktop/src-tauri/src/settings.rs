@@ -22,14 +22,23 @@ pub struct Settings {
     /// Selected Whisper ggml model key: "medium" (default), "large-v3-turbo"
     /// or "large-v3" (see `models::WHISPER_MODELS`).
     pub whisper_model: String,
+    /// Speech-to-text engine: "whisper" (default) or "sensevoice"
+    /// (SenseVoice-Small ONNX, stronger on Chinese).
+    pub stt_engine: String,
     /// Conservative Chinese homophone typo correction after Whisper transcription.
     pub zh_correct: bool,
+    /// Context-aware sentence-level homophone correction using the downloaded
+    /// local Chinese masked-LM model (skipped silently when not installed).
+    pub zh_lm_correct: bool,
     /// Enabled hotword scenario pack ids (see `hotwords::PACKS`). Empty = off.
     pub hotword_packs: Vec<String>,
     /// User-defined hotwords: fed (within a small budget) to Whisper's prompt
     /// and, for Han terms of 4+ characters, to pinyin-constrained
     /// post-correction.
     pub custom_hotwords: Vec<String>,
+    /// Remember recently seen exact proper names for the rest of the session.
+    /// Only terms from enabled hotword lexicons are collected. Default off.
+    pub recent_hotwords: bool,
     /// Selected output voice: a system voice name, "clone:<id>" or "piper:<id>".
     /// Empty means the default voice for `language`.
     pub voice: String,
@@ -65,6 +74,8 @@ pub struct Settings {
     pub qwen3_subtalker_temperature: f32,
     /// Qwen3-TTS ICL mode: follow the reference clip's rhythm and intonation.
     pub qwen3_icl: bool,
+    /// Serve the built-in "phone as microphone" HTTPS page on the local network.
+    pub mobile_mic: bool,
 }
 
 impl Default for Settings {
@@ -75,9 +86,12 @@ impl Default for Settings {
             send_hotkey: String::new(),
             language: "zh".to_string(),
             whisper_model: "medium".to_string(),
+            stt_engine: "whisper".to_string(),
             zh_correct: true,
+            zh_lm_correct: true,
             hotword_packs: Vec::new(),
             custom_hotwords: Vec::new(),
+            recent_hotwords: false,
             voice: String::new(),
             mode: "hold".to_string(),
             listen_output: false,
@@ -95,6 +109,7 @@ impl Default for Settings {
             qwen3_repetition_penalty: crate::qwen3tts::DEFAULT_REPETITION_PENALTY,
             qwen3_subtalker_temperature: crate::qwen3tts::DEFAULT_SUBTALKER_TEMPERATURE,
             qwen3_icl: false,
+            mobile_mic: true,
         }
     }
 }
@@ -112,6 +127,9 @@ impl Settings {
         }
         if crate::models::whisper_spec(&self.whisper_model).is_none() {
             self.whisper_model = "medium".to_string();
+        }
+        if self.stt_engine != "sensevoice" {
+            self.stt_engine = "whisper".to_string();
         }
         self.voice = self.voice.trim().to_string();
         if self.mode != "continuous" {
@@ -227,6 +245,17 @@ pub fn whisper_model(app: &AppHandle) -> String {
         }
     }
     load(app).whisper_model
+}
+
+/// Currently selected speech-to-text engine ("whisper" or "sensevoice").
+pub fn stt_engine(app: &AppHandle) -> String {
+    use crate::state::AppState;
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Ok(s) = state.settings.lock() {
+            return s.stt_engine.clone();
+        }
+    }
+    load(app).stt_engine
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {

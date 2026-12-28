@@ -169,6 +169,24 @@ pub fn save_settings(
         }
     }
 
+    if settings.mobile_mic != old.mobile_mic {
+        if settings.mobile_mic {
+            crate::mobile::start(&app)?;
+        } else {
+            crate::mobile::stop(&app);
+        }
+    }
+
+    // Hotword context changed: do not carry names from the old scene into
+    // the new one. Also clear when the feature is turned off.
+    let hotwords_changed = settings.hotword_packs != old.hotword_packs
+        || settings.custom_hotwords != old.custom_hotwords
+        || settings.recent_hotwords != old.recent_hotwords;
+    if hotwords_changed {
+        if let Ok(mut recent) = state.recent_terms.lock() {
+            recent.clear();
+        }
+    }
     if let Err(e) = crate::settings::save(&app, &settings) {
         eprintln!("保存设置失败: {e}");
     }
@@ -181,6 +199,16 @@ pub fn save_settings(
         let _ = app.emit("listen-mode", listen_output);
     }
     Ok(settings)
+}
+
+#[tauri::command]
+pub fn clear_recent_hotwords(state: State<'_, AppState>) -> Result<(), String> {
+    let mut recent = state
+        .recent_terms
+        .lock()
+        .map_err(|_| "最近专名状态异常".to_string())?;
+    recent.clear();
+    Ok(())
 }
 
 #[tauri::command]
@@ -268,4 +296,29 @@ pub fn list_clone_voices(app: AppHandle) -> Vec<crate::clone::VoiceProfileSummar
 #[tauri::command(async)]
 pub fn delete_clone_voice(app: AppHandle, id: String) -> Result<(), String> {
     crate::clone::delete_profile(&app, &id)
+}
+
+/// Current status and URLs of the built-in phone microphone service.
+#[tauri::command]
+pub fn mobile_status(app: AppHandle) -> crate::mobile::MobileInfo {
+    crate::mobile::info(&app)
+}
+
+/// Render a QR code SVG (without the XML prolog) for the phone mic links.
+#[tauri::command]
+pub fn mobile_qr(text: String) -> Result<String, String> {
+    if text.is_empty() || text.len() > 1024 {
+        return Err("链接过长或为空，无法生成二维码".to_string());
+    }
+    let code = qrcode::QrCode::new(text.as_bytes())
+        .map_err(|e| format!("生成二维码失败: {e}"))?;
+    let svg = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(200, 200)
+        .quiet_zone(true)
+        .build();
+    Ok(match svg.find("<svg") {
+        Some(i) => svg[i..].to_string(),
+        None => svg,
+    })
 }
