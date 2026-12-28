@@ -358,7 +358,11 @@ fn load_reference_clip(path: &Path) -> Result<Vec<f32>, String> {
     if pcm.is_empty() {
         return Err(format!("音频文件为空: {}", path.display()));
     }
-    Ok(trim_silence(&pcm))
+    let mut pcm = trim_silence(&pcm);
+    // Quiet reference clips (e.g. phone recordings or Windows loopback
+    // captures at low volume) clone poorly; normalize before saving/extracting.
+    crate::loudness::boost_quiet(&mut pcm);
+    Ok(pcm)
 }
 
 /// Enroll a single reference recording.

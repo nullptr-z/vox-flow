@@ -10,6 +10,7 @@ mod correct;
 mod diag;
 mod eval_cli;
 mod hotwords;
+mod loudness;
 mod mobile;
 mod model_cmds;
 mod models;
