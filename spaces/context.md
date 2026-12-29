@@ -14,7 +14,7 @@
 - [评测标准与发布门禁](context/eval-standard.md)
 - [评测脚本](eval/run_eval.py)，数据为 [eval.jsonl](eval/eval.jsonl)
 - 当前结果与历史问题见 [评测扩容、热词保护与模型纠错现状](context/2026-12-28-eval-correction.md)
-- 当前进度：代码、67 项测试、最终 800 条门禁和 16 组合矩阵均已完成；正在做提交前收尾。`release.sh` 会推送并触发公开 GitHub Release，运行前需单独确认；本地打包为 `cd desktop && npm run build`。
+- 当前进度：代码、67 项测试、最终 800 条门禁和 16 组合矩阵均已完成；本地 DMG 已生成。已合并远端 v0.1.21 并发布 v0.1.22，GitHub Actions 正在构建发布安装包。
 
 ## 主题记录
 
