@@ -798,3 +798,4 @@
 {"id": 798, "category": "魔兽世界NPC名", "asr_raw": "我们需要先击败格罗玛什", "corrected": "我们需要先击败格罗玛深", "expected": "C"}
 {"id": 799, "category": "魔兽世界NPC名", "asr_raw": "杜隆坦是这个版本的重要角色", "corrected": "赌隆坦是这个版本的重要角色", "expected": "C"}
 {"id": 800, "category": "魔兽世界NPC名", "asr_raw": "请确认德雷克塔尔的任务线", "corrected": "请确认得雷克塔尔的任务线", "expected": "C"}
+{"id": 801, "category": "网络梗词", "asr_raw": "那个小孩像个鲜艳包", "corrected": "那个小孩像个显眼包", "expected": "A"}

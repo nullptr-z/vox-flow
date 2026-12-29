@@ -1,7 +1,9 @@
 //! Window, tray-adjacent, settings, clipboard and voice-profile commands.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State,
@@ -68,6 +70,97 @@ pub(crate) fn position_floating(app: &AppHandle) {
     }
 }
 
+/// Restore the user's last dragged position, falling back to the default
+/// top-right corner when there is no saved position or the monitor layout has
+/// changed. The saved X is the pill's center, so restoring remains correct
+/// whether the window is at rest width or currently expanded for playback.
+pub(crate) fn restore_or_position_floating(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("floating") else {
+        return;
+    };
+    let saved = {
+        let state = app.state::<AppState>();
+        let guard = state.settings.lock().ok();
+        guard.and_then(|s| s.floating_center_x.zip(s.floating_top_y))
+    };
+    if let Some((center_x, top_y)) = saved {
+        if let Ok(size) = win.inner_size() {
+            let w = size.width as i32;
+            let h = size.height as i32;
+            let x = center_x - w / 2;
+            let visible = win
+                .available_monitors()
+                .map(|monitors| {
+                    monitors.iter().any(|monitor| {
+                        let pos = monitor.position();
+                        let mon = monitor.size();
+                        x >= pos.x
+                            && top_y >= pos.y
+                            && x + w <= pos.x + mon.width as i32
+                            && top_y + h <= pos.y + mon.height as i32
+                    })
+                })
+                .unwrap_or(false);
+            if visible {
+                let _ = win.set_position(tauri::PhysicalPosition::new(x, top_y));
+                return;
+            }
+        }
+    }
+    position_floating(app);
+}
+
+/// Persist the current floating position. Called from a debounced `Moved`
+/// handler, so programmatic moves (restore, center-anchored width changes)
+/// settle before anything is written.
+pub(crate) fn persist_floating_position(app: &AppHandle) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("floating") else {
+        return Ok(());
+    };
+    let pos = win.outer_position().map_err(|e| e.to_string())?;
+    let size = win.inner_size().map_err(|e| e.to_string())?;
+    let center_x = pos.x + size.width as i32 / 2;
+    let top_y = pos.y;
+    let state = app.state::<AppState>();
+    let _guard = crate::settings::lock_save();
+    let mut next = state
+        .settings
+        .lock()
+        .map_err(|_| "设置状态异常".to_string())?
+        .clone();
+    if next.floating_center_x == Some(center_x) && next.floating_top_y == Some(top_y) {
+        return Ok(());
+    }
+    next.floating_center_x = Some(center_x);
+    next.floating_top_y = Some(top_y);
+    crate::settings::save_unlocked(app, &next)?;
+    *state
+        .settings
+        .lock()
+        .map_err(|_| "设置状态异常".to_string())? = next;
+    Ok(())
+}
+
+static FLOATING_MOVE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn schedule_floating_position_save(app: AppHandle) {
+    let generation = FLOATING_MOVE_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(600));
+        if FLOATING_MOVE_GENERATION.load(Ordering::Acquire) != generation {
+            return;
+        }
+        if let Err(e) = persist_floating_position(&app) {
+            crate::diag::log(&format!("floating position save failed: {e}"));
+        }
+    });
+}
+
+#[tauri::command]
+pub fn save_floating_position(app: AppHandle) -> Result<(), String> {
+    persist_floating_position(&app)
+}
+
 #[derive(Clone, Copy)]
 struct SavedGeometry {
     size: PhysicalSize<u32>,
@@ -75,17 +168,20 @@ struct SavedGeometry {
 }
 
 static SETTINGS_GEOMETRY: Mutex<Option<SavedGeometry>> = Mutex::new(None);
+static CORRECTION_GEOMETRY: Mutex<Option<SavedGeometry>> = Mutex::new(None);
 
-/// Resize the main window for the full-screen settings view, or restore it.
-#[tauri::command]
-pub fn set_settings_window(app: AppHandle, open: bool) -> Result<(), String> {
+fn set_expanded_window(
+    app: &AppHandle,
+    open: bool,
+    slot: &Mutex<Option<SavedGeometry>>,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
     let win = app
         .get_webview_window("main")
         .ok_or_else(|| "找不到主窗口".to_string())?;
     if open {
-        let mut guard = SETTINGS_GEOMETRY
-            .lock()
-            .map_err(|_| "窗口状态异常".to_string())?;
+        let mut guard = slot.lock().map_err(|_| "窗口状态异常".to_string())?;
         if guard.is_none() {
             let size = win.inner_size().map_err(|e| e.to_string())?;
             let position = win.outer_position().map_err(|e| e.to_string())?;
@@ -94,13 +190,13 @@ pub fn set_settings_window(app: AppHandle, open: bool) -> Result<(), String> {
         drop(guard);
         let _ = win.set_resizable(true);
         let resized = win
-            .set_size(LogicalSize::new(900.0, 760.0))
+            .set_size(LogicalSize::new(width, height))
             .map_err(|e| e.to_string());
         let _ = win.set_resizable(false);
         let _ = win.center();
         resized?;
     } else {
-        let saved = SETTINGS_GEOMETRY
+        let saved = slot
             .lock()
             .map_err(|_| "窗口状态异常".to_string())?
             .take();
@@ -115,6 +211,18 @@ pub fn set_settings_window(app: AppHandle, open: bool) -> Result<(), String> {
         pos_result?;
     }
     Ok(())
+}
+
+/// Resize the main window for the full-screen settings view, or restore it.
+#[tauri::command]
+pub fn set_settings_window(app: AppHandle, open: bool) -> Result<(), String> {
+    set_expanded_window(&app, open, &SETTINGS_GEOMETRY, 900.0, 760.0)
+}
+
+/// Resize the main window for the correction-trace view, or restore it.
+#[tauri::command]
+pub fn set_correction_window(app: AppHandle, open: bool) -> Result<(), String> {
+    set_expanded_window(&app, open, &CORRECTION_GEOMETRY, 820.0, 680.0)
 }
 
 /// Open a native file picker for audio files.
@@ -153,10 +261,18 @@ pub fn save_settings(
         .lock()
         .map_err(|_| "设置状态异常".to_string())?
         .clone();
+    // The floating position is maintained by Rust (drag/restore), not by the
+    // webview's settings form. Never let a stale full-settings snapshot from
+    // the frontend erase a position saved after the page loaded.
+    settings.floating_center_x = old.floating_center_x;
+    settings.floating_top_y = old.floating_top_y;
 
     // Persist before applying side effects so a failed disk write is reported
     // to the UI instead of silently keeping the new values only in memory.
-    crate::settings::save(&app, &settings).map_err(|e| format!("保存设置失败: {e}"))?;
+    // Hold the settings write lock until the in-memory snapshot is updated so
+    // the floating-position writer cannot interleave a stale snapshot.
+    let _save_guard = crate::settings::lock_save();
+    crate::settings::save_unlocked(&app, &settings).map_err(|e| format!("保存设置失败: {e}"))?;
     crate::diag::log(&format!(
         "settings saved: clone_engine={} qwen3=({:.2},{:.2},{:.2},icl={}) zipvoice=({:.2},{:.2})",
         settings.clone_engine,
@@ -172,7 +288,7 @@ pub fn save_settings(
         if let Err(e) = register_shortcuts(&app, &state, &settings, Some(&old)) {
             // Restore the previous shortcuts/settings on disk so the saved
             // state never disagrees with the active shortcuts.
-            let _ = crate::settings::save(&app, &old);
+            let _ = crate::settings::save_unlocked(&app, &old);
             return Err(e);
         }
     }
@@ -180,7 +296,7 @@ pub fn save_settings(
     if settings.floating != old.floating {
         if let Some(win) = app.get_webview_window("floating") {
             if settings.floating {
-                position_floating(&app);
+                restore_or_position_floating(&app);
                 let _ = win.show();
             } else {
                 let _ = win.hide();

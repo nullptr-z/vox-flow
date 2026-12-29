@@ -19,6 +19,7 @@ use std::sync::OnceLock;
 
 use jieba_rs::{Jieba, TokenizeMode};
 use pinyin::{Pinyin, ToPinyin};
+use serde::Serialize;
 
 /// Exact (wrong, right) replacements. Keep only typos that are not valid
 /// Chinese words on their own; token boundaries guard against accidental
@@ -93,11 +94,22 @@ fn recent_rank_bonus(rank: usize) -> i32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MatchKind {
+pub enum MatchKind {
     Strict,
     CommonRelaxed,
     RareRelaxed,
     Custom,
+}
+
+impl MatchKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::CommonRelaxed => "common_relaxed",
+            Self::RareRelaxed => "rare_relaxed",
+            Self::Custom => "custom",
+        }
+    }
 }
 
 impl MatchKind {
@@ -117,6 +129,10 @@ impl MatchKind {
 pub struct GlossaryMatch<'a> {
     pub term: &'a str,
     pub score: i32,
+    pub kind: MatchKind,
+    /// Whether the term came from an ordinary-vocabulary pack rather than a
+    /// proper-name lexicon. Used to require non-negative model evidence.
+    pub general: bool,
 }
 
 fn jieba() -> &'static Jieba {
@@ -267,6 +283,10 @@ pub struct Glossary {
     /// Terms that occur inside longer lexicon entries. These are treated as
     /// valid names in their own right rather than spelling variants.
     supported_variants: HashSet<String>,
+    /// Terms from ordinary-vocabulary packs (for example internet slang).
+    /// They remain candidates, but may not override a negative contextual
+    /// model score; rare proper-name packs need that allowance more often.
+    general_terms: HashSet<String>,
 }
 
 impl Glossary {
@@ -289,6 +309,7 @@ impl Glossary {
     /// Build a glossary from downloaded pack terms plus user-defined custom
     /// words. Pack terms use the strict 4+ char index, plus near-pinyin support
     /// for common 3-char words; custom words also opt into relaxed matching.
+    #[cfg(test)]
     pub fn new_mixed<P, C, PS, CS>(pack_terms: P, custom_terms: C) -> Self
     where
         P: IntoIterator<Item = PS>,
@@ -296,18 +317,48 @@ impl Glossary {
         PS: AsRef<str>,
         CS: AsRef<str>,
     {
+        Self::new_mixed_with_general(pack_terms, Vec::<String>::new(), custom_terms)
+    }
+
+    /// Like [`Glossary::new_mixed`], but `general_terms` come from an
+    /// ordinary-vocabulary pack. They participate in the same candidate
+    /// indexes, with a flag that lets the contextual stage reject candidates
+    /// the model scores below the unchanged source.
+    pub fn new_mixed_with_general<P, G, C, PS, GS, CS>(
+        pack_terms: P,
+        general_terms: G,
+        custom_terms: C,
+    ) -> Self
+    where
+        P: IntoIterator<Item = PS>,
+        G: IntoIterator<Item = GS>,
+        C: IntoIterator<Item = CS>,
+        PS: AsRef<str>,
+        GS: AsRef<str>,
+        CS: AsRef<str>,
+    {
         let pack_terms: Vec<String> = pack_terms
             .into_iter()
             .map(|t| t.as_ref().trim().to_string())
             .collect();
+        let general_terms: Vec<String> = general_terms
+            .into_iter()
+            .map(|t| t.as_ref().trim().to_string())
+            .collect();
         let mut glossary = Glossary::default();
+        glossary.general_terms = general_terms.iter().cloned().collect();
+        let all_terms: Vec<String> = pack_terms
+            .iter()
+            .cloned()
+            .chain(general_terms.iter().cloned())
+            .collect();
         let mut seen: HashSet<String> = HashSet::new();
         let mut seen_common: HashSet<String> = HashSet::new();
         let mut seen_custom: HashSet<String> = HashSet::new();
 
         // Preserve the source lexicon's candidate order. For the same
         // tone-less pinyin and length, slot 1 is the preferred form.
-        for term in &pack_terms {
+        for term in &all_terms {
             let len = term.chars().count();
             if !(2..=MAX_SPAN_CHARS).contains(&len) || !term.chars().all(is_han) {
                 continue;
@@ -320,7 +371,7 @@ impl Glossary {
             }
         }
 
-        for term in &pack_terms {
+        for term in &all_terms {
             glossary.protect_exact_term(term);
             glossary.add_strict(term, &mut seen);
             let len = term.chars().count();
@@ -436,6 +487,14 @@ impl Glossary {
         self.canonical_by_key
             .get(&key)
             .map_or(false, |canonical| canonical != term)
+    }
+
+    /// Whether `term` is the preferred surface form for its pinyin key.
+    pub(crate) fn is_canonical_term(&self, term: &str) -> bool {
+        let chars: Vec<char> = term.chars().collect();
+        self.canonical_by_key
+            .get(&pinyin_key(&chars).unwrap_or_default())
+            .map_or(false, |canonical| canonical == term)
     }
 
     /// Longest exact lexicon terms starting at each character of `text`.
@@ -618,19 +677,66 @@ impl Glossary {
     /// Return the best candidate for `window`, or `None` when no candidate
     /// qualifies or two different candidates tie. Ties are intentionally
     /// conservative: the caller should keep the ASR text rather than guess.
+    #[cfg(test)]
     pub(crate) fn match_window_scored<'a>(
         &'a self,
         window: &str,
         recent: &[String],
         right: &str,
     ) -> Option<GlossaryMatch<'a>> {
+        let candidates = self.match_window_candidates(window, recent, right);
+        let best = candidates.first()?.clone();
+        if candidates
+            .get(1)
+            .map_or(false, |c| c.score == best.score && c.term != best.term)
+        {
+            None
+        } else {
+            Some(best)
+        }
+    }
+
+    /// All lexicon candidates for a window, including alternatives that the
+    /// conservative deterministic path would treat as a tie. The contextual
+    /// model can use these as its candidate library instead of committing to
+    /// one spelling before seeing the sentence.
+    #[cfg(test)]
+    pub(crate) fn match_window_candidates<'a>(
+        &'a self,
+        window: &str,
+        recent: &[String],
+        right: &str,
+    ) -> Vec<GlossaryMatch<'a>> {
+        self.match_window_candidates_impl(window, recent, right, false)
+    }
+
+    /// Candidate library for the contextual model. In addition to the
+    /// conservative set, this includes common three-character homophones
+    /// (`先驱浙` → `先驱者`). They are marked `CommonRelaxed` so the no-model
+    /// fallback never applies them directly.
+    pub(crate) fn match_window_model_candidates<'a>(
+        &'a self,
+        window: &str,
+        recent: &[String],
+        right: &str,
+    ) -> Vec<GlossaryMatch<'a>> {
+        self.match_window_candidates_impl(window, recent, right, true)
+    }
+
+    fn match_window_candidates_impl<'a>(
+        &'a self,
+        window: &str,
+        recent: &[String],
+        right: &str,
+        include_common_homophones: bool,
+    ) -> Vec<GlossaryMatch<'a>> {
         if self.is_empty() {
-            return None;
+            return Vec::new();
         }
         let wchars: Vec<char> = window.chars().collect();
         let len = wchars.len();
         if len == 0 || len > MAX_SPAN_CHARS || !wchars.iter().all(|c| is_han(*c)) {
-            return None;
+            return Vec::new();
         }
         // A span that is already an exact known term is never a typo of
         // another term in the lexicon, unless it is a non-preferred alternate
@@ -638,7 +744,7 @@ impl Glossary {
         let exact_alternate = self.protected_terms.contains(window)
             && self.has_preferred_same_pinyin(window);
         if self.protected_terms.contains(window) && !exact_alternate {
-            return None;
+            return Vec::new();
         }
         let protected_ranges = self.proper_protected_ranges(&wchars);
         // Subterms are evidence, not hard vetoes: a full-span pinyin match can
@@ -676,21 +782,38 @@ impl Glossary {
             }
         }
 
-        if len >= RELAXED_MIN_CHARS && !jieba().has_word(window) {
+        if len >= RELAXED_MIN_CHARS {
+            // Proper-name packs keep the conservative rule: never rewrite a
+            // span that is already a dictionary word. Ordinary-vocabulary
+            // packs may propose such spans and let the contextual model decide
+            // (for example 鲜艳包 → 显眼包 in an internet-slang sentence).
+            let window_is_word = jieba().has_word(window);
             for (terms, kind, allow_homophone) in [
                 (&self.custom_relaxed, MatchKind::Custom, true),
-                (&self.common_relaxed, MatchKind::CommonRelaxed, false),
+                (
+                    &self.common_relaxed,
+                    MatchKind::CommonRelaxed,
+                    include_common_homophones,
+                ),
                 (&self.rare_relaxed, MatchKind::RareRelaxed, true),
             ] {
                 for term in terms {
+                    if window_is_word && !self.general_terms.contains(term) {
+                        continue;
+                    }
+                    let general = self.general_terms.contains(term);
                     let tchars: Vec<char> = term.chars().collect();
-                    if !Self::relaxed_candidate_allowed(&wchars, term, kind, allow_homophone)
-                        || !Self::preserves_protected_ranges(
-                            &wchars,
-                            &tchars,
-                            &prefix_protected_ranges,
-                        )
-                    {
+                    if !Self::relaxed_candidate_allowed(
+                        &wchars,
+                        term,
+                        kind,
+                        allow_homophone,
+                        general,
+                    ) || !Self::preserves_protected_ranges(
+                        &wchars,
+                        &tchars,
+                        &prefix_protected_ranges,
+                    ) {
                         continue;
                     }
                     candidates.push((term, kind));
@@ -710,8 +833,7 @@ impl Glossary {
             }
         }
 
-        let mut best: Option<GlossaryMatch<'a>> = None;
-        let mut tied = false;
+        let mut scored: Vec<GlossaryMatch<'a>> = Vec::new();
         for (term, kind) in unique {
             let tchars: Vec<char> = term.chars().collect();
             if self.candidate_has_particle_boundary(&wchars, &tchars, &protected_ranges, right) {
@@ -728,26 +850,15 @@ impl Glossary {
             if let Some(rank) = recent.iter().position(|t| t == term) {
                 score += recent_rank_bonus(rank);
             }
-            match &best {
-                None => {
-                    best = Some(GlossaryMatch { term, score });
-                    tied = false;
-                }
-                Some(current) if score > current.score => {
-                    best = Some(GlossaryMatch { term, score });
-                    tied = false;
-                }
-                Some(current) if score == current.score && current.term != term => {
-                    tied = true;
-                }
-                _ => {}
-            }
+            scored.push(GlossaryMatch {
+                term,
+                score,
+                kind,
+                general: self.general_terms.contains(term),
+            });
         }
-        if tied {
-            None
-        } else {
-            best
-        }
+        scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.term.cmp(b.term)));
+        scored
     }
 
     fn relaxed_candidate_allowed(
@@ -755,14 +866,17 @@ impl Glossary {
         term: &str,
         kind: MatchKind,
         allow_homophone: bool,
+        general: bool,
     ) -> bool {
-        if !relaxed_match(window, term, allow_homophone) {
+        if !relaxed_match(window, term, allow_homophone, general) {
             return false;
         }
-        // Rare pack terms are not dictionary-verified proper names. Require at
-        // least two unchanged characters so a whole common phrase cannot be
-        // reinterpreted as one rare three-character term.
-        if kind == MatchKind::RareRelaxed {
+        // Rare proper-name pack terms are not dictionary-verified names.
+        // Require at least two unchanged characters so a whole common phrase
+        // cannot be reinterpreted as one rare three-character term. General
+        // vocabulary packs are different: the contextual model sees the full
+        // span and rejects the candidate when the source is more plausible.
+        if kind == MatchKind::RareRelaxed && !general {
             let tchars: Vec<char> = term.chars().collect();
             let exact = window
                 .iter()
@@ -801,7 +915,12 @@ fn match_score(window: &[char], term: &[char]) -> i32 {
     score
 }
 
-fn relaxed_match(window: &[char], term: &str, allow_homophone: bool) -> bool {
+fn relaxed_match(
+    window: &[char],
+    term: &str,
+    allow_homophone: bool,
+    general: bool,
+) -> bool {
     let tchars: Vec<char> = term.chars().collect();
     if tchars.len() != window.len() {
         return false;
@@ -834,7 +953,7 @@ fn relaxed_match(window: &[char], term: &str, allow_homophone: bool) -> bool {
         return true;
     }
     let max_diffs = if window.len() == RELAXED_MIN_CHARS {
-        1
+        if general { 2 } else { 1 }
     } else {
         MAX_GLOSSARY_DIFFS
     };
@@ -846,6 +965,469 @@ fn exact_lookup<'a>(span: &str, rules: &[(&'a str, &'a str)]) -> Option<&'a str>
         .iter()
         .find(|(wrong, _)| *wrong == span)
         .map(|(_, right)| *right)
+}
+
+/// Where a correction candidate came from. `ExactTypo` and `Glossary` are
+/// produced without touching the source text; `Model` candidates are proposed
+/// by the contextual masked-LM pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CandidateSource {
+    ExactTypo,
+    Glossary,
+    Model,
+}
+
+impl CandidateSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExactTypo => "exact_typo",
+            Self::Glossary => "hotword",
+            Self::Model => "model",
+        }
+    }
+}
+
+/// A proposed replacement over a character range of an immutable source text.
+/// Candidates never mutate the source; a later selection stage decides whether
+/// to apply them, and overlapping candidates are resolved globally.
+#[derive(Clone, Debug)]
+pub struct CorrectionCandidate {
+    pub start: usize,
+    pub end: usize,
+    pub replacement: String,
+    pub source: CandidateSource,
+    /// Deterministic rule/lexicon score. It is a prior, not a decision.
+    pub prior_score: i32,
+    pub kind: Option<MatchKind>,
+    /// All corresponding syllables are identical (not merely near-pinyin).
+    pub exact_pinyin: bool,
+    /// Preferred surface form for this pinyin key in the source lexicon.
+    pub canonical: bool,
+    /// Contextual evidence filled in by the masked-LM stage.
+    pub model_gain: f32,
+    /// Independent context support (e.g. a preposition before a verb, or a
+    /// recently confirmed proper name). Only used by model candidates.
+    pub context_supported: bool,
+    /// The replacement came from an ordinary-vocabulary pack, so the model
+    /// must not score it below the unchanged source.
+    pub general_vocabulary: bool,
+}
+
+impl CorrectionCandidate {
+    fn new(
+        start: usize,
+        end: usize,
+        replacement: String,
+        source: CandidateSource,
+        prior_score: i32,
+        kind: Option<MatchKind>,
+        exact_pinyin: bool,
+    ) -> Self {
+        Self {
+            start,
+            end,
+            replacement,
+            source,
+            prior_score,
+            kind,
+            exact_pinyin,
+            canonical: false,
+            model_gain: 0.0,
+            context_supported: false,
+            general_vocabulary: false,
+        }
+    }
+}
+
+/// One candidate shown in the correction-trace UI.
+#[derive(Clone, Debug, Serialize)]
+pub struct TraceCandidate {
+    pub text: String,
+    /// `exact_typo`, `hotword` or `model`.
+    pub source: String,
+    /// Hotword match kind, when the candidate came from the glossary.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    pub exact_pinyin: bool,
+    pub canonical: bool,
+    pub general_vocabulary: bool,
+    pub prior_score: i32,
+    pub model_gain: f32,
+    pub context_supported: bool,
+    pub selected: bool,
+}
+
+/// All candidates proposed for one source span, and the one selected (if any).
+#[derive(Clone, Debug, Serialize)]
+pub struct CorrectionGroup {
+    pub start: usize,
+    pub end: usize,
+    pub original: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
+    pub candidates: Vec<TraceCandidate>,
+}
+
+/// A read-only explanation of the post-ASR correction pass.
+#[derive(Clone, Debug, Serialize)]
+pub struct CorrectionTrace {
+    /// Raw ASR output before any conversion.
+    pub asr_text: String,
+    /// Text that the correction pass actually operated on (simplified and
+    /// normalized). Candidate offsets refer to this string.
+    pub source_text: String,
+    pub corrected_text: String,
+    pub groups: Vec<CorrectionGroup>,
+}
+
+/// Internal hand-off from the selection stage to trace construction.
+#[derive(Clone, Debug)]
+pub(crate) struct CandidateSelection {
+    pub corrected_text: String,
+    pub candidates: Vec<CorrectionCandidate>,
+    pub selected: Vec<CorrectionCandidate>,
+}
+
+impl CorrectionTrace {
+    pub(crate) fn from_selection(
+        asr_text: &str,
+        source_text: &str,
+        selection: CandidateSelection,
+    ) -> Self {
+        let chars: Vec<char> = source_text.chars().collect();
+        let mut groups: Vec<CorrectionGroup> = Vec::new();
+        for cand in selection.candidates {
+            if cand.start >= cand.end || cand.end > chars.len() {
+                continue;
+            }
+            let original: String = chars[cand.start..cand.end].iter().collect();
+            // A candidate identical to the source is not a correction and
+            // only adds noise to the explanation.
+            if cand.replacement == original {
+                continue;
+            }
+            let is_selected = selection.selected.iter().any(|s| {
+                s.start == cand.start
+                    && s.end == cand.end
+                    && s.replacement == cand.replacement
+            });
+            let source = cand.source.as_str().to_string();
+            let group = match groups
+                .iter_mut()
+                .find(|g| g.start == cand.start && g.end == cand.end)
+            {
+                Some(group) => group,
+                None => {
+                    groups.push(CorrectionGroup {
+                        start: cand.start,
+                        end: cand.end,
+                        original,
+                        selected: None,
+                        candidates: Vec::new(),
+                    });
+                    groups.last_mut().expect("group was just pushed")
+                }
+            };
+            if let Some(existing) = group
+                .candidates
+                .iter_mut()
+                .find(|c| c.text == cand.replacement && c.source == source)
+            {
+                if is_selected {
+                    existing.selected = true;
+                    group.selected = Some(cand.replacement.clone());
+                }
+                continue;
+            }
+            if is_selected {
+                group.selected = Some(cand.replacement.clone());
+            }
+            group.candidates.push(TraceCandidate {
+                text: cand.replacement,
+                source,
+                kind: cand.kind.map(|k| k.as_str().to_string()),
+                exact_pinyin: cand.exact_pinyin,
+                canonical: cand.canonical,
+                general_vocabulary: cand.general_vocabulary,
+                prior_score: cand.prior_score,
+                model_gain: cand.model_gain,
+                context_supported: cand.context_supported,
+                selected: is_selected,
+            });
+        }
+        groups.retain(|g| !g.candidates.is_empty());
+        groups.sort_by_key(|g| (g.start, g.end));
+        for group in &mut groups {
+            group.candidates.sort_by_key(|c| !c.selected);
+        }
+        Self {
+            asr_text: asr_text.to_string(),
+            source_text: source_text.to_string(),
+            corrected_text: selection.corrected_text,
+            groups,
+        }
+    }
+}
+
+fn same_pinyin_text(a: &str, b: &str) -> bool {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    ac.len() == bc.len()
+        && ac.iter().zip(bc.iter()).all(|(a, b)| {
+            match (a.to_pinyin(), b.to_pinyin()) {
+                (Some(pa), Some(pb)) => pa.plain() == pb.plain(),
+                _ => false,
+            }
+        })
+}
+
+/// Generate correction candidates without modifying `text`.
+///
+/// This is the shared candidate library for the contextual model: fixed typo
+/// rules and hotword/lexicon matches only propose spans and replacements. The
+/// model (or the conservative no-model fallback) makes the final decision.
+pub fn propose_corrections(
+    text: &str,
+    typo_fixes: bool,
+    glossary: Option<&Glossary>,
+    recent: &[String],
+) -> Vec<CorrectionCandidate> {
+    let normalized = normalize_alnum_numerals(text);
+    let text = normalized.as_str();
+    if text.is_empty() || !text.chars().any(is_han) {
+        return Vec::new();
+    }
+    let rules: &[(&str, &str)] = if typo_fixes { EXACT_RULES } else { &[] };
+    let glossary = glossary.filter(|g| !g.is_empty());
+    if rules.is_empty() && glossary.is_none() {
+        return Vec::new();
+    }
+
+    let tokens = jieba().tokenize(text, TokenizeMode::Default, false);
+    let protected = glossary
+        .map(|g| g.protected_exact_chars(text))
+        .unwrap_or_default();
+    let protected_ends = glossary
+        .map(|g| g.protected_exact_ends(text))
+        .unwrap_or_default();
+    let mut byte_to_char = vec![0usize; text.len() + 1];
+    for (ci, (bi, ch)) in text.char_indices().enumerate() {
+        byte_to_char[bi] = ci;
+        byte_to_char[bi + ch.len_utf8()] = ci + 1;
+    }
+
+    let mut out: Vec<CorrectionCandidate> = Vec::new();
+    for i in 0..tokens.len() {
+        if !is_han_token(tokens[i].word) {
+            continue;
+        }
+        let start_char = byte_to_char[tokens[i].byte_start];
+        let protected_end = protected_ends.get(start_char).copied().flatten();
+        let inside_protected = protected.get(start_char).copied().unwrap_or(false)
+            && protected_end.is_none();
+        if inside_protected {
+            continue;
+        }
+
+        let mut acc = String::new();
+        let mut j = i;
+        while j < tokens.len() && is_han_token(tokens[j].word) {
+            acc.push_str(tokens[j].word);
+            if acc.chars().count() > MAX_SPAN_CHARS {
+                break;
+            }
+            let end_char = byte_to_char[tokens[j].byte_end];
+            if protected_end.map_or(false, |end| end_char < end) {
+                j += 1;
+                continue;
+            }
+            let right = &text[tokens[j].byte_end..];
+            if let Some(rep) = exact_lookup(&acc, rules) {
+                let candidate = CorrectionCandidate::new(
+                    start_char,
+                    end_char,
+                    rep.to_string(),
+                    CandidateSource::ExactTypo,
+                    10_000,
+                    None,
+                    true,
+                );
+                push_candidate(&mut out, candidate);
+            }
+            if let Some(g) = glossary {
+                for m in g.match_window_model_candidates(&acc, recent, right) {
+                    let mut candidate = CorrectionCandidate::new(
+                        start_char,
+                        end_char,
+                        m.term.to_string(),
+                        CandidateSource::Glossary,
+                        m.score,
+                        Some(m.kind),
+                        same_pinyin_text(&acc, m.term),
+                    );
+                    candidate.canonical = g.is_canonical_term(m.term);
+                    candidate.general_vocabulary = m.general;
+                    push_candidate(&mut out, candidate);
+                }
+            }
+            j += 1;
+        }
+    }
+    out
+}
+
+fn push_candidate(out: &mut Vec<CorrectionCandidate>, candidate: CorrectionCandidate) {
+    if let Some(existing) = out.iter_mut().find(|c| {
+        c.start == candidate.start
+            && c.end == candidate.end
+            && c.replacement == candidate.replacement
+    }) {
+        if candidate.prior_score > existing.prior_score {
+            *existing = candidate;
+        }
+    } else {
+        out.push(candidate);
+    }
+}
+
+/// Weighted interval scheduling over candidate character spans. The closure
+/// returns the utility of applying a candidate, or `None` to reject it. Ties
+/// keep the original text.
+pub fn resolve_candidate_overlaps(
+    text_len: usize,
+    candidates: Vec<CorrectionCandidate>,
+    utility: impl Fn(&CorrectionCandidate) -> Option<f64>,
+) -> Vec<CorrectionCandidate> {
+    let n = text_len;
+    let utilities: Vec<Option<f64>> = candidates.iter().map(&utility).collect();
+    let mut dp = vec![0f64; n + 1];
+    let mut choice: Vec<Option<Option<usize>>> = vec![None; n + 1];
+    for i in 0..n {
+        if dp[i] >= dp[i + 1] {
+            dp[i + 1] = dp[i];
+            choice[i + 1] = Some(None);
+        }
+        for (idx, cand) in candidates.iter().enumerate() {
+            if cand.start != i || cand.end > n {
+                continue;
+            }
+            let Some(value) = utilities[idx] else {
+                continue;
+            };
+            if value <= 0.0 {
+                continue;
+            }
+            let total = dp[i] + value;
+            if total > dp[cand.end] {
+                dp[cand.end] = total;
+                choice[cand.end] = Some(Some(idx));
+            }
+        }
+    }
+
+    let mut selected = Vec::new();
+    let mut pos = n;
+    while pos > 0 {
+        match choice[pos] {
+            Some(Some(idx)) => {
+                let cand = candidates[idx].clone();
+                pos = cand.start;
+                selected.push(cand);
+            }
+            _ => pos -= 1,
+        }
+    }
+    selected.reverse();
+    selected
+}
+
+/// Apply already-selected, non-overlapping candidates to `text`.
+pub fn apply_candidate_edits(text: &str, edits: &[CorrectionCandidate]) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    for edit in edits {
+        if edit.start < cursor || edit.end > chars.len() || edit.start >= edit.end {
+            continue;
+        }
+        out.extend(chars[cursor..edit.start].iter());
+        out.push_str(&edit.replacement);
+        cursor = edit.end;
+    }
+    out.extend(chars[cursor..].iter());
+    out
+}
+
+/// No-model fallback: fixed typo rules plus strict same-pinyin glossary
+/// candidates only. Near-pinyin fuzzy matches require the contextual model.
+pub fn conservative_corrections(
+    text: &str,
+    candidates: Vec<CorrectionCandidate>,
+) -> Vec<CorrectionCandidate> {
+    resolve_candidate_overlaps(text.chars().count(), candidates, |cand| {
+        match cand.source {
+            CandidateSource::ExactTypo => Some(10_000.0 + cand.prior_score as f64),
+            CandidateSource::Glossary
+                if !cand.general_vocabulary
+                    && cand.exact_pinyin
+                    && cand.kind != Some(MatchKind::CommonRelaxed) =>
+            {
+                Some(cand.prior_score as f64)
+            }
+            _ => None,
+        }
+    })
+}
+
+pub fn correct_with_model(
+    text: &str,
+    typo_fixes: bool,
+    glossary: Option<&Glossary>,
+    recent: &[String],
+    model: Option<&mut crate::zh_lm::Engine>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<String, String> {
+    correct_with_model_traced(text, text, typo_fixes, glossary, recent, model, cancel)
+        .map(|trace| trace.corrected_text)
+}
+
+/// Like [`correct_with_model`], but also returns the candidate library and the
+/// final selection so the UI can explain what happened.
+pub fn correct_with_model_traced(
+    asr_text: &str,
+    text: &str,
+    typo_fixes: bool,
+    glossary: Option<&Glossary>,
+    recent: &[String],
+    model: Option<&mut crate::zh_lm::Engine>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<CorrectionTrace, String> {
+    let normalized = normalize_alnum_numerals(text);
+    let source_text = normalized.as_str();
+    let candidates = propose_corrections(source_text, typo_fixes, glossary, recent);
+    let selection = match model {
+        Some(engine) => engine.correct_with_candidates_traced(
+            source_text,
+            candidates,
+            glossary,
+            recent,
+            cancel,
+        )?,
+        None => {
+            let selected = conservative_corrections(source_text, candidates.clone());
+            let corrected_text = apply_candidate_edits(source_text, &selected);
+            CandidateSelection {
+                corrected_text,
+                candidates,
+                selected,
+            }
+        }
+    };
+    Ok(CorrectionTrace::from_selection(
+        asr_text,
+        source_text,
+        selection,
+    ))
 }
 
 /// Apply conservative Chinese corrections to Whisper output.
@@ -864,6 +1446,7 @@ pub fn correct_zh(
 /// Context-aware variant of [`correct_zh`]. `recent` contains exact proper
 /// names seen in recent transcriptions and only acts as a candidate-ranking
 /// signal; it never introduces arbitrary words from ASR output.
+#[cfg(test)]
 pub fn correct_zh_with_recent(
     text: &str,
     typo_fixes: bool,
@@ -1279,6 +1862,124 @@ mod tests {
             correct_zh("阿尔萨斯来了", false, Some(&g)),
             "阿尔萨斯来了"
         );
+    }
+
+    #[test]
+    fn candidate_pipeline_preserves_source_text() {
+        let text = "我们因该在次确认一下";
+        let candidates = propose_corrections(text, true, None, &[]);
+        assert_eq!(text, "我们因该在次确认一下");
+        assert!(candidates
+            .iter()
+            .any(|c| c.source == CandidateSource::ExactTypo && c.replacement == "应该"));
+        let selected = conservative_corrections(text, candidates);
+        assert_eq!(
+            apply_candidate_edits(text, &selected),
+            "我们应该再次确认一下"
+        );
+        assert_eq!(text, "我们因该在次确认一下");
+    }
+
+    #[test]
+    fn correction_trace_records_candidates_and_selected_edits() {
+        let text = "我拿到双之哀伤了";
+        let glossary = Glossary::new_mixed(["霜之哀伤"], Vec::<String>::new());
+        let trace =
+            correct_with_model_traced(text, text, false, Some(&glossary), &[], None, None).unwrap();
+        assert_eq!(trace.corrected_text, "我拿到霜之哀伤了");
+        assert_eq!(trace.asr_text, text);
+        assert_eq!(trace.source_text, text);
+        assert_eq!(trace.groups.len(), 1);
+        let group = &trace.groups[0];
+        assert_eq!(group.original, "双之哀伤");
+        assert_eq!(group.selected.as_deref(), Some("霜之哀伤"));
+        assert!(group
+            .candidates
+            .iter()
+            .any(|c| c.text == "霜之哀伤" && c.source == "hotword" && c.selected));
+
+        let typo_trace =
+            correct_with_model_traced("我们因该", "我们因该", true, None, &[], None, None).unwrap();
+        assert_eq!(typo_trace.corrected_text, "我们应该");
+        assert!(typo_trace.groups[0]
+            .candidates
+            .iter()
+            .any(|c| c.text == "应该" && c.source == "exact_typo" && c.selected));
+
+        let untouched =
+            correct_with_model_traced("今天天气不错", "今天天气不错", false, None, &[], None, None)
+                .unwrap();
+        assert!(untouched.groups.is_empty());
+        assert_eq!(untouched.corrected_text, untouched.source_text);
+
+        // A proposed but rejected candidate stays visible without being marked
+        // as the selected edit.
+        let rejected_glossary = Glossary::new_mixed(["先驱者"], Vec::<String>::new());
+        let rejected = correct_with_model_traced(
+            "我们需要先击败先驱浙",
+            "我们需要先击败先驱浙",
+            false,
+            Some(&rejected_glossary),
+            &[],
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(rejected.corrected_text, "我们需要先击败先驱浙");
+        let group = rejected
+            .groups
+            .iter()
+            .find(|g| g.candidates.iter().any(|c| c.text == "先驱者"))
+            .expect("glossary candidate should be visible");
+        assert!(group.selected.is_none());
+        assert!(group.candidates.iter().all(|c| !c.selected));
+    }
+
+    #[test]
+    fn no_model_fallback_uses_only_conservative_glossary_candidates() {
+        let g = Glossary::new_mixed(["先驱者", "霜之哀伤"], Vec::<String>::new());
+        let strict = propose_corrections("我拿到双之哀伤了", false, Some(&g), &[]);
+        assert!(strict
+            .iter()
+            .any(|c| c.replacement == "霜之哀伤" && c.exact_pinyin));
+        let selected = conservative_corrections("我拿到双之哀伤了", strict);
+        assert_eq!(
+            apply_candidate_edits("我拿到双之哀伤了", &selected),
+            "我拿到霜之哀伤了"
+        );
+
+        let relaxed = propose_corrections("我们需要先击败先驱浙", false, Some(&g), &[]);
+        assert!(relaxed.iter().any(|c| {
+            c.replacement == "先驱者" && c.kind == Some(MatchKind::CommonRelaxed)
+        }));
+        assert!(conservative_corrections("我们需要先击败先驱浙", relaxed).is_empty());
+    }
+
+    #[test]
+    fn overlap_resolution_picks_best_global_set() {
+        let low = CorrectionCandidate::new(
+            0,
+            2,
+            "甲".to_string(),
+            CandidateSource::Glossary,
+            10,
+            Some(MatchKind::Strict),
+            true,
+        );
+        let high = CorrectionCandidate::new(
+            1,
+            3,
+            "乙".to_string(),
+            CandidateSource::Glossary,
+            20,
+            Some(MatchKind::Strict),
+            true,
+        );
+        let selected = resolve_candidate_overlaps(3, vec![low, high], |c| {
+            Some(c.prior_score as f64)
+        });
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].replacement, "乙");
     }
 
     #[test]

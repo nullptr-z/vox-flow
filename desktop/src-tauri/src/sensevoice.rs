@@ -6,15 +6,14 @@
 //! - LFR frame stacking (7 frames, shift 6) + CMVN from model metadata
 //! - SenseVoice encoder/CTC ONNX (int8) + greedy CTC decoding
 //!
-//! Produces the same `Transcription` shape as Whisper and reuses the existing
-//! simplified-Chinese conversion, homophone correction and hotword glossary.
+//! Produces the same raw `Transcription` shape as Whisper. Chinese conversion
+//! and contextual correction are applied later by the shared state pipeline.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use character_converter::traditional_to_simplified;
 use ort::session::builder::AutoDevicePolicy;
 use ort::session::Session;
 use ort::value::Tensor;
@@ -609,25 +608,6 @@ fn clean_text(raw: &str) -> String {
     out.trim().to_string()
 }
 
-fn post_correct(
-    text: &str,
-    is_zh: bool,
-    correct_zh: bool,
-    hotwords: &crate::hotwords::HotwordSet,
-    recent: &[String],
-) -> String {
-    if !is_zh {
-        return text.to_string();
-    }
-    let simplified = traditional_to_simplified(text).into_owned();
-    let fixed =
-        crate::correct::correct_zh_with_recent(&simplified, correct_zh, Some(&hotwords.glossary), recent);
-    if fixed != simplified {
-        crate::diag::log(&format!("zh correction: {simplified} -> {fixed}"));
-    }
-    fixed
-}
-
 /// Transcribe mono f32 samples recorded at `sample_rate` Hz.
 pub fn transcribe_samples(
     engine: &mut Engine,
@@ -635,9 +615,6 @@ pub fn transcribe_samples(
     sample_rate: u32,
     language: &str,
     duration: f64,
-    correct_zh: bool,
-    hotwords: &crate::hotwords::HotwordSet,
-    recent: &[String],
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     let owned;
@@ -647,7 +624,6 @@ pub fn transcribe_samples(
         owned = resample_linear(mono, sample_rate, TARGET_RATE);
         &owned
     };
-    let is_zh = language.split(['-', '_']).next().unwrap_or("") == "zh";
     let started = Instant::now();
     crate::diag::log(&format!(
         "sensevoice start: lang={language} duration={duration:.2}s samples={}",
@@ -658,7 +634,7 @@ pub fn transcribe_samples(
         "sensevoice done: {:.2}s",
         started.elapsed().as_secs_f32()
     ));
-    let text = post_correct(&raw, is_zh, correct_zh, hotwords, recent);
+    let text = raw.clone();
     crate::diag::log(&format!(
         "sensevoice result: chars={}",
         text.chars().count()
@@ -678,6 +654,7 @@ pub fn transcribe_samples(
         language: language.to_string(),
         duration,
         segments,
+        correction: None,
     })
 }
 
@@ -686,9 +663,6 @@ pub fn transcribe_file(
     engine: &mut Engine,
     audio_path: &Path,
     language: &str,
-    correct_zh: bool,
-    hotwords: &crate::hotwords::HotwordSet,
-    recent: &[String],
     cancel: Option<Arc<AtomicBool>>,
 ) -> Result<Transcription, String> {
     if !audio_path.is_file() {
@@ -702,9 +676,6 @@ pub fn transcribe_file(
         rate,
         language,
         duration,
-        correct_zh,
-        hotwords,
-        recent,
         cancel,
     )
 }
@@ -788,9 +759,6 @@ mod tests {
                 &mut engine,
                 &path,
                 "zh",
-                true,
-                &crate::hotwords::HotwordSet::empty(),
-                &[],
                 None,
             )
             .expect("sensevoice transcribe");

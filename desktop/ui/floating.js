@@ -141,7 +141,9 @@ async function init() {
   const endDrag = (e) => {
     if (!drag || drag.pointerId !== e.pointerId) return;
     const clicked = !drag.moved;
+    const moved = drag.moved;
     drag = null;
+    if (moved && invoke) invoke("save_floating_position").catch(() => {});
     if (clicked && invoke) invoke("toggle_recording");
   };
   pill.addEventListener("pointerup", endDrag);

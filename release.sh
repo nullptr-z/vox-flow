@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 全自动发布脚本：提交当前改动 → 升级版本号 → 打 tag → 推送 GitHub。
-# 推送 tag 后，GitHub Actions 会构建 Windows 安装包和 macOS 通用 DMG，并自动创建 Release。
+# 推送 tag 后，GitHub Actions 会构建 Windows NSIS 安装包并自动创建 Release。
 #
 # 用法:
 #   ./release.sh                 # patch 版本 +1（0.1.13 -> 0.1.14）
@@ -221,6 +221,6 @@ run git push origin "$TAG"
 REMOTE_URL="$(git remote get-url origin)"
 SLUG="$(printf '%s' "$REMOTE_URL" | sed -E 's#^git@github.com:##; s#^https://github.com/##; s#\.git$##')"
 echo
-echo "完成！GitHub Actions 会自动构建 Windows 安装包和 macOS DMG 并创建 Release："
+echo "完成！GitHub Actions 会自动构建 Windows NSIS 安装包并创建 Release："
 echo "  Actions:  https://github.com/$SLUG/actions"
 echo "  Release:  https://github.com/$SLUG/releases/tag/$TAG"

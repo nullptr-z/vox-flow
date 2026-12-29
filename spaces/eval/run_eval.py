@@ -24,18 +24,23 @@
                   zh_correct→词语+中文纠错，zh_lm_correct→模型纠错，
                   hotword_packs/custom_hotwords→热词
   --glossary <file> / --zh-lm-dir <dir>  // 数据/模型路径
-  --matrix       跑全关基线、4 个单项和全部组合；组合可能产生单项没有的协同收益
-                 （例如热词保护正确名词后，模型才能安全修正其他同音字）
+  --matrix       跑关键消融配置：无纠错、仅模型、无模型保守回退、模型+词语、完整候选+模型
+                 不再枚举 16 个阶段组合；这些组合在新候选架构下没有独立语义
 
 用法：
   cargo build --manifest-path desktop/src-tauri/Cargo.toml
-  python3 spaces/eval/run_eval.py --matrix
-  python3 spaces/eval/run_eval.py --config
+  python3 spaces/eval/run_eval.py --config                 # 按当前设置跑完整评测
+  python3 spaces/eval/run_eval.py --quick --config         # 快速迭代：新增案例 + 分层保护样本
+  python3 spaces/eval/run_eval.py --config --gate          # 发版前完整门禁
+  python3 spaces/eval/run_eval.py --matrix                 # 仅改候选/评分策略时跑组合矩阵
   python3 spaces/eval/run_eval.py --sample 50 --typo --zh-lm
   python3 spaces/eval/run_eval.py --ids 1,3,71
+
+相同二进制、模型、配置、词库和输入会复用缓存；缓存只加速评测，不改变结果。
+不要加新词库就跑 --matrix；先跑 --quick，提交前按需跑一次完整 --gate。
 """
 import argparse
-import itertools
+import hashlib
 import json
 import os
 import random
@@ -83,17 +88,18 @@ def hotword_dirs():
 
 
 def all_hotword_files():
-    """Collect every downloaded hotword lexicon (*.txt) from all hotword dirs."""
+    """Collect every downloaded hotword lexicon (*.txt and *.json)."""
     seen, out = set(), []
     for d in hotword_dirs():
         if not d.is_dir():
             continue
-        for p in sorted(d.glob("*.txt")):
-            key = p.resolve()
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(p)
+        for pattern in ("*.txt", "*.json"):
+            for p in sorted(d.glob(pattern)):
+                key = p.resolve()
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(p)
     return out
 
 
@@ -101,12 +107,113 @@ def load_jsonl(p):
     return [json.loads(l) for l in Path(p).read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
+_DIGESTS = {}
+
+
+def file_digest(path):
+    """Stable content hash, memoized per process (binary/model files are large)."""
+    key = str(Path(path).resolve())
+    if key in _DIGESTS:
+        return _DIGESTS[key]
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        value = h.hexdigest()
+    except OSError:
+        value = "missing"
+    _DIGESTS[key] = value
+    return value
+
+
+def config_uses_hotwords(config_path):
+    if not config_path:
+        return False
+    try:
+        data = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        return bool(data.get("hotword_packs")) or bool(data.get("custom_hotwords"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def cache_namespace(bin_path, enabled, config_path, glossary, zh_lm_dir):
+    model_dirs = [Path(zh_lm_dir)] if zh_lm_dir else [
+        REPO / "models" / "zh-lm",
+        Path.home() / "Library" / "Application Support" / "com.voxflow.desktop" / "models" / "zh-lm",
+        Path.home() / ".local" / "share" / "com.voxflow.desktop" / "models" / "zh-lm",
+    ]
+    model_files = []
+    for d in model_dirs:
+        for name in ("model_int8.onnx", "vocab.txt"):
+            p = d / name
+            if p.is_file():
+                model_files.append((str(p.resolve()), file_digest(p)))
+    uses_hotwords = bool(enabled.get("hotwords")) or config_uses_hotwords(config_path)
+    data = {
+        "version": 2,
+        "bin": file_digest(bin_path),
+        "enabled": {k: bool(enabled.get(k)) for k in sorted(enabled)},
+        "config": file_digest(config_path) if config_path else None,
+        "glossary": sorted(
+            (str(Path(g).resolve()), file_digest(g)) for g in glossary
+        ) if uses_hotwords else [],
+        "hotword_files": sorted(
+            (str(p.resolve()), file_digest(p)) for p in all_hotword_files()
+        ) if uses_hotwords else [],
+        "models": sorted(model_files),
+    }
+    raw = json.dumps(data, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def cache_file(namespace):
+    root = os.environ.get("VOX_FLOW_EVAL_CACHE_DIR")
+    base = Path(root) if root else Path.home() / ".cache" / "vox-flow" / "eval"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / f"{namespace}.json"
+
+
+def load_cache(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("entries", {}) if data.get("version") == 1 else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_cache(path, entries):
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    try:
+        tmp.write_text(
+            json.dumps({"version": 1, "entries": entries}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
 def target_for(r):
     return r["corrected"] if r["expected"] == "A" else r["asr_raw"]
 
 
-def run_pipeline(bin_path, rows, enabled, config_path=None, zh_lm_dir=None, glossary=(), recent_lru=False):
-    """Run the built-in corrector over rows; return (results, stderr)."""
+def run_pipeline(
+    bin_path,
+    rows,
+    enabled,
+    config_path=None,
+    zh_lm_dir=None,
+    glossary=(),
+    recent_lru=False,
+    use_cache=True,
+):
+    """Run the built-in corrector over rows; return (results, stderr).
+
+    A per-input cache avoids re-running the ONNX model when the binary, model,
+    configuration and lexicons are unchanged. Stateful recent-name runs bypass
+    the cache because their output depends on input order.
+    """
     cmd = [str(bin_path), "--eval-correct"]
     for key in STAGE_FLAGS:
         if enabled.get(key):
@@ -114,37 +221,70 @@ def run_pipeline(bin_path, rows, enabled, config_path=None, zh_lm_dir=None, glos
     if config_path:
         cmd += ["--config", str(config_path)]
     if zh_lm_dir:
-        cmd += ["--zh-lm-dir", zh_lm_dir]
+        cmd += ["--zh-lm-dir", str(zh_lm_dir)]
     if recent_lru:
         cmd.append("--recent-lru")
-    # 开启热词后由脚本加载全部热词库（所有候选目录下的 *.txt）并显式传给程序
     extra_glossary = list(all_hotword_files()) if enabled.get("hotwords") else []
+    actual_glossary = []
     seen = set()
     for g in list(glossary) + extra_glossary:
         key = Path(g).resolve()
         if key in seen:
             continue
         seen.add(key)
+        actual_glossary.append(g)
         cmd += ["--glossary", str(g)]
 
-    payload = "".join(
-        json.dumps({"id": r["id"], "asr_raw": r["asr_raw"]}, ensure_ascii=False) + "\n" for r in rows
-    )
-    proc = subprocess.run(cmd, input=payload, capture_output=True, text=True, encoding="utf-8")
-    if proc.returncode != 0:
-        raise RuntimeError(f"corrector exited {proc.returncode}: {proc.stderr.strip()}")
+    cache_path = None
+    entries = {}
+    if use_cache and not recent_lru:
+        namespace = cache_namespace(
+            bin_path, enabled, config_path, actual_glossary, zh_lm_dir
+        )
+        cache_path = cache_file(namespace)
+        entries = load_cache(cache_path)
 
     outputs = {}
-    for line in proc.stdout.splitlines():
-        if line.strip():
-            o = json.loads(line)
-            outputs[o["id"]] = o["output"]
+    pending = []
+    for r in rows:
+        key = hashlib.sha256(r["asr_raw"].encode("utf-8")).hexdigest()
+        if key in entries:
+            outputs[r["id"]] = entries[key]
+        else:
+            pending.append((r, key))
+
+    stderr = ""
+    if pending:
+        payload = "".join(
+            json.dumps({"id": r["id"], "asr_raw": r["asr_raw"]}, ensure_ascii=False) + "\n"
+            for r, _ in pending
+        )
+        proc = subprocess.run(cmd, input=payload, capture_output=True, text=True, encoding="utf-8")
+        if proc.returncode != 0:
+            raise RuntimeError(f"corrector exited {proc.returncode}: {proc.stderr.strip()}")
+        stderr = proc.stderr
+        computed = {}
+        for line in proc.stdout.splitlines():
+            if line.strip():
+                o = json.loads(line)
+                computed[o["id"]] = o["output"]
+        changed = False
+        for r, key in pending:
+            out = computed.get(r["id"], r["asr_raw"])
+            outputs[r["id"]] = out
+            entries[key] = out
+            changed = True
+        if cache_path and changed:
+            save_cache(cache_path, entries)
+
+    if cache_path:
+        stderr = f"[eval-cache] {len(rows) - len(pending)}/{len(rows)} 命中缓存\n" + stderr
 
     results = []
     for r in rows:
         out = outputs.get(r["id"], r["asr_raw"])
         results.append({**r, "output": out, "target": target_for(r), "pass": out == target_for(r)})
-    return results, proc.stderr
+    return results, stderr
 
 
 def compute_metrics(rows):
@@ -255,8 +395,61 @@ def conclude(m, enabled):
     return "/".join(bad) + f"，净修正仅{m['a_fix_ok']}，不建议单独开启"
 
 
-def select_rows(rows, args):
-    if args.ids:
+def stratified_sample(rows, count, seed):
+    if count <= 0 or len(rows) <= count:
+        return list(rows)
+    rng = random.Random(seed)
+    by_cat = {}
+    for r in rows:
+        by_cat.setdefault(r["category"], []).append(r)
+    cats = sorted(by_cat)
+    rng.shuffle(cats)
+    picked = []
+    i = 0
+    while len(picked) < min(count, len(rows)):
+        bucket = by_cat[cats[i % len(cats)]]
+        if bucket:
+            picked.append(bucket.pop(rng.randrange(len(bucket))))
+        i += 1
+    return sorted(picked, key=lambda r: r["id"])
+
+
+def select_quick(rows, prev_rows, per_tier, seed):
+    """New/changed cases + all C + a stable A-noop/A-fix sample.
+
+    This is for iteration only. Release gates still require the full eval.
+    """
+    prev = {r["id"]: r for r in (prev_rows or [])}
+    changed = []
+    for r in rows:
+        old = prev.get(r["id"])
+        if old and any(
+            old.get(k) != r.get(k)
+            for k in ("asr_raw", "corrected", "expected", "category")
+        ):
+            changed.append(r)
+        elif not old and prev:
+            changed.append(r)
+    a_fix = [r for r in rows if r["expected"] == "A" and r["asr_raw"] != r["corrected"]]
+    a_noop = [r for r in rows if r["expected"] == "A" and r["asr_raw"] == r["corrected"]]
+    c_rows = [r for r in rows if r["expected"] == "C"]
+    sampled = stratified_sample(a_fix, per_tier, seed) + stratified_sample(
+        a_noop, per_tier, seed + 1
+    )
+    selected = {r["id"]: r for r in changed + c_rows + sampled}
+    out = sorted(selected.values(), key=lambda r: r["id"])
+    print(
+        f"quick: 新增/修改 {len(changed)} + C 档 {len(c_rows)} "
+        f"+ A-fix/A-noop 各抽样至多 {per_tier}，共 {len(out)} 条"
+        f"（基线 {len(prev_rows) if prev_rows else 0} 条；仅用于迭代，不能代替 --gate）"
+    )
+    return out
+
+
+def select_rows(rows, args, prev_rows=None):
+    if args.quick is not None:
+        rows = select_quick(rows, prev_rows, args.quick, args.seed)
+    elif args.ids:
         want = {int(x) for x in args.ids.split(",") if x.strip()}
         rows = [r for r in rows if r["id"] in want]
         if not rows:
@@ -307,6 +500,7 @@ def run_matrix(args, rows):
                 zh_lm_dir=args.zh_lm_dir,
                 glossary=args.glossary,
                 recent_lru=getattr(args, "recent_lru", False),
+                use_cache=not getattr(args, "no_cache", False),
             )
         except RuntimeError as e:
             print(f"[matrix] {label}: FAILED {e}", file=sys.stderr)
@@ -321,13 +515,27 @@ def run_matrix(args, rows):
             "score": matrix_score(m),
         }
 
-    # 单项得分只作参考，不拿它筛掉组合：热词单独可能没有净收益，模型单独
-    # 甚至可能误改，但“热词保护 + 模型”可能是最优组合。四种开关全部枚举。
-    specs = [("baseline", {k: False for k in keys})]
-    specs += [("single", {k: k == key for k in keys}) for key, _ in STAGE_NAMES]
-    for size in range(2, len(keys) + 1):
-        for subset in itertools.combinations(keys, size):
-            specs.append(("combination", {k: k in subset for k in keys}))
+    # 新架构里，词语/中文纠错/热词都只是候选来源，最终由模型选择；无模型时
+    # 才走保守回退。只比较有独立语义的消融配置，不再枚举 16 个阶段开关。
+    def stages(**on):
+        return {k: bool(on.get(k)) for k in keys}
+
+    specs = [
+        ("baseline", stages()),
+        ("single", stages(zh_lm=True)),
+        (
+            "combination",
+            stages(typo=True, zh_correct=True, hotwords=True),
+        ),
+        (
+            "combination",
+            stages(typo=True, zh_lm=True),
+        ),
+        (
+            "combination",
+            stages(typo=True, zh_correct=True, zh_lm=True, hotwords=True),
+        ),
+    ]
 
     jobs = max(1, getattr(args, "jobs", 1))
     entries = [None] * len(specs)
@@ -369,7 +577,7 @@ def run_matrix(args, rows):
     headers = ["词", "中", "模", "热", "类型", "改动", "A准确", "净修正", "C不误改", "结论"]
     header_note = (
         "图例：词=词语纠错 中=中文纠错 模=模型纠错 热=热词；ON=开启  --=关闭\n"
-        "综合得分=净修正-A误改-C误改；全部组合均参与评估，避免漏掉组合协同"
+        "综合得分=净修正-A误改-C误改；只比较有独立语义的关键消融"
     )
     status_text = {"baseline": "基线", "single": "单项", "combination": "组合"}
     data = []
@@ -395,8 +603,7 @@ def run_matrix(args, rows):
     def fmt(row):
         return "  ".join(_pad(c, widths[i], i in align_right) for i, c in enumerate(row))
 
-    total = 1 << len(keys)
-    print(f"\n=== 全组合对比（{len(rows)} 条，管线运行 {run_count}/{total} 次）===")
+    print(f"\n=== 关键消融对比（{len(rows)} 条，管线运行 {run_count}/{len(specs)} 次）===")
     print(header_note)
     print(fmt(headers))
     print("-" * _disp_width(fmt(headers)))
@@ -484,7 +691,7 @@ def main():
     ap.add_argument(
         "--matrix",
         action="store_true",
-        help="跑全关基线、4 个单项和全部组合，检查组合协同",
+        help="跑 5 个关键消融配置（基线、仅模型、保守回退、模型+词语、完整候选+模型）",
     )
     ap.add_argument(
         "--jobs",
@@ -495,6 +702,20 @@ def main():
     ap.add_argument("--limit", type=int, help="只跑前 N 条")
     ap.add_argument("--ids", help="只跑指定 id，逗号分隔")
     ap.add_argument("--sample", type=int, help="按分类分层随机抽 N 条")
+    ap.add_argument(
+        "--quick",
+        type=int,
+        nargs="?",
+        const=40,
+        default=None,
+        metavar="N",
+        help="快速迭代：新增/修改案例 + 全部 C 档 + A-fix/A-noop 各抽 N 条（默认 40）；不能代替门禁",
+    )
+    ap.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="忽略评测缓存，强制重跑本次全部案例",
+    )
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--show", type=int, default=30, help="最多打印多少条失败样本")
     ap.add_argument(
@@ -513,7 +734,10 @@ def main():
         sys.exit(2)
 
     full_rows = load_jsonl(args.eval)
-    rows = select_rows(full_rows, args)
+    prev_rows = None
+    if args.prev.exists():
+        prev_rows = json.loads(args.prev.read_text(encoding="utf-8"))
+    rows = select_rows(full_rows, args, prev_rows)
 
     if args.matrix:
         run_matrix(args, rows)
@@ -536,6 +760,7 @@ def main():
             zh_lm_dir=args.zh_lm_dir,
             glossary=args.glossary,
             recent_lru=args.recent_lru,
+            use_cache=not args.no_cache,
         )
     except RuntimeError as e:
         print(str(e), file=sys.stderr)
@@ -543,19 +768,12 @@ def main():
     if stderr.strip():
         print(stderr.strip(), file=sys.stderr)
 
-    prev_rows = None
-    if args.prev.exists():
-        prev_rows = json.loads(args.prev.read_text(encoding="utf-8"))
-
-    # 子集跑时保留上次未覆盖的其他条目
-    if args.results.exists():
-        old = {r["id"]: r for r in json.loads(args.results.read_text(encoding="utf-8"))}
+    # 子集跑时保留上次未覆盖的其他条目；不要拿子集结果覆盖完整基线。
+    merged = sorted(results, key=lambda r: r["id"])
+    if len(results) == len(full_rows):
+        args.results.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
     else:
-        old = {}
-    ran = {r["id"] for r in results}
-    merged = results + [r for i, r in old.items() if i not in ran]
-    merged.sort(key=lambda r: r["id"])
-    args.results.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        print("子集结果未写入 results.json（避免覆盖完整基线）；需要时用 --results 指定文件")
 
     m = compute_metrics(results)
     stages = [name for k, name in STAGE_NAMES if enabled[k]]
@@ -578,6 +796,12 @@ def main():
 
     gate_ok = True
     if args.gate:
+        if args.quick is not None:
+            print(
+                "门禁失败：--quick 只用于迭代，不能配合 --gate",
+                file=sys.stderr,
+            )
+            gate_ok = False
         if len(results) != len(full_rows):
             print(
                 f"门禁失败：当前仅运行 {len(results)}/{len(full_rows)} 条，子集结果不能替代完整评测",

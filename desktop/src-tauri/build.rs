@@ -117,12 +117,6 @@ fn build_qwen3tts() {
         cfg.define("GGML_METAL_EMBED_LIBRARY", "ON");
         // Resolve @rpath/libggml*.dylib relative to the directory holding libqwen.dylib.
         cfg.define("CMAKE_BUILD_RPATH", "@loader_path");
-        if std::env::var("VOX_FLOW_MACOS_UNIVERSAL").is_ok_and(|v| v == "1") {
-            // Tauri builds universal apps by running cargo once per architecture.
-            // Build the shared library as a fat binary so both runs produce the
-            // same universal dylibs that get bundled into the app.
-            cfg.define("CMAKE_OSX_ARCHITECTURES", "arm64;x86_64");
-        }
     }
     if cfg!(target_os = "windows") {
         // Portable AVX2 baseline (same as whisper.cpp in CI).

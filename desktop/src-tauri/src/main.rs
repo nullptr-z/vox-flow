@@ -161,8 +161,14 @@ fn main() {
                 make_floating_nonactivating(&win);
                 let _ = win.set_visible_on_all_workspaces(true);
                 let _ = win.set_focusable(false);
+                let move_app = handle.clone();
+                win.on_window_event(move |event| {
+                    if matches!(event, WindowEvent::Moved(_)) {
+                        schedule_floating_position_save(move_app.clone());
+                    }
+                });
                 if loaded.floating {
-                    position_floating(&handle);
+                    restore_or_position_floating(&handle);
                     let _ = win.show();
                 } else {
                     let _ = win.hide();
@@ -187,7 +193,9 @@ fn main() {
             list_input_devices,
             default_input_device_name,
             show_main_window,
+            save_floating_position,
             set_settings_window,
+            set_correction_window,
             toggle_recording,
             start_recording,
             stop_recording,

@@ -1,5 +1,6 @@
 //! Capture the system audio output (what plays through the current output
-//! device, including headphones) for building a voice-cloning corpus.
+//! device, including headphones) for building a voice-cloning corpus and for
+//! continuous output-device transcription.
 //!
 //! On macOS 14.2+ this uses a CoreAudio process tap (CATapDescription) with a
 //! global mono mixdown, so WeChat voice messages can be recorded even though
@@ -33,6 +34,37 @@ pub fn start() -> Result<Capture, String> {
     platform::start()
 }
 
+/// Start capturing output-device audio and forward mono chunks to `on_chunk`.
+/// Dropping the returned handle stops the capture thread.
+pub fn start_streaming(
+    on_chunk: impl FnMut(Vec<f32>, u32) -> bool + Send + 'static,
+) -> Result<StreamingCapture, String> {
+    platform::start_streaming(on_chunk)
+}
+
+pub struct StreamingCapture {
+    stop_tx: Sender<()>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl StreamingCapture {
+    fn new(stop_tx: Sender<()>, handle: JoinHandle<()>) -> Self {
+        Self {
+            stop_tx,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for StreamingCapture {
+    fn drop(&mut self) {
+        let _ = self.stop_tx.send(());
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Whether this process runs from a bundled `.app` (as opposed to a bare dev binary).
 pub fn is_bundled_app() -> bool {
     std::env::current_exe()
@@ -49,6 +81,12 @@ mod platform {
     }
 
     pub fn start() -> Result<Capture, String> {
+        Err("当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ / Windows 支持）".to_string())
+    }
+
+    pub fn start_streaming(
+        _on_chunk: impl FnMut(Vec<f32>, u32) -> bool + Send + 'static,
+    ) -> Result<super::StreamingCapture, String> {
         Err("当前系统暂不支持直接收录输出设备音频（仅 macOS 14.2+ / Windows 支持）".to_string())
     }
 }
@@ -123,6 +161,7 @@ mod platform {
 
     struct CaptureShared {
         samples: Mutex<Vec<f32>>,
+        stream_tx: Mutex<Option<mpsc::Sender<Vec<f32>>>>,
     }
 
     unsafe extern "C-unwind" fn io_proc(
@@ -177,13 +216,23 @@ mod platform {
                 }
             }
         }
-        if let Ok(mut guard) = shared.samples.lock() {
-            guard.reserve(frames);
-            for f in 0..frames {
-                if counts[f] > 0 {
-                    guard.push(sums[f] / counts[f] as f32);
-                }
+        let mut mono = Vec::with_capacity(frames);
+        for f in 0..frames {
+            if counts[f] > 0 {
+                mono.push(sums[f] / counts[f] as f32);
             }
+        }
+        if let Ok(stream) = shared.stream_tx.lock() {
+            if let Some(tx) = stream.as_ref() {
+                // A closed receiver means the consumer is stopping; drop the
+                // audio rather than blocking the real-time callback.
+                let _ = tx.send(mono);
+                return 0;
+            }
+        }
+        if let Ok(mut guard) = shared.samples.lock() {
+            guard.reserve(mono.len());
+            guard.extend(mono);
         }
         0
     }
@@ -425,6 +474,7 @@ mod platform {
         let handle = std::thread::spawn(move || -> Result<(Vec<f32>, u32), String> {
             let shared = std::sync::Arc::new(CaptureShared {
                 samples: Mutex::new(Vec::new()),
+                stream_tx: Mutex::new(None),
             });
             let shared_ptr = std::sync::Arc::as_ptr(&shared) as *mut c_void;
             let (resources, sample_rate) = match setup(shared_ptr) {
@@ -448,6 +498,55 @@ mod platform {
 
         match ready_rx.recv_timeout(Duration::from_secs(10)) {
             Ok(Ok(())) => Ok(Capture { stop_tx, handle }),
+            Ok(Err(e)) => {
+                let _ = handle.join();
+                Err(e)
+            }
+            Err(_) => Err("系统音频收录启动超时".to_string()),
+        }
+    }
+
+    pub fn start_streaming(
+        mut on_chunk: impl FnMut(Vec<f32>, u32) -> bool + Send + 'static,
+    ) -> Result<super::StreamingCapture, String> {
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+
+        let handle = std::thread::spawn(move || {
+            let (chunk_tx, chunk_rx) = mpsc::channel::<Vec<f32>>();
+            let shared = std::sync::Arc::new(CaptureShared {
+                samples: Mutex::new(Vec::new()),
+                stream_tx: Mutex::new(Some(chunk_tx)),
+            });
+            let shared_ptr = std::sync::Arc::as_ptr(&shared) as *mut c_void;
+            let (resources, sample_rate) = match setup(shared_ptr) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            let _ = ready_tx.send(Ok(()));
+
+            loop {
+                if stop_rx.try_recv().is_ok() {
+                    break;
+                }
+                match chunk_rx.recv_timeout(Duration::from_millis(80)) {
+                    Ok(chunk) => {
+                        if !on_chunk(chunk, sample_rate) {
+                            break;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            drop(resources);
+        });
+
+        match ready_rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(super::StreamingCapture::new(stop_tx, handle)),
             Ok(Err(e)) => {
                 let _ = handle.join();
                 Err(e)
@@ -534,6 +633,27 @@ mod platform {
         }
     }
 
+    fn decode_samples(
+        buf: &[u8],
+        count: usize,
+        block_align: usize,
+        channels: usize,
+        sample_bytes: usize,
+        sample_format: SampleFormat,
+    ) -> Vec<f32> {
+        let mut samples = Vec::with_capacity(count);
+        for frame in 0..count {
+            let base = frame * block_align;
+            let mut sum = 0.0f32;
+            for ch in 0..channels {
+                let off = base + ch * sample_bytes;
+                sum += sample_format.decode(&buf[off..off + sample_bytes]);
+            }
+            samples.push(sum / channels as f32);
+        }
+        samples
+    }
+
     fn run_capture(
         ready_tx: mpsc::Sender<Result<(), String>>,
         stop_rx: mpsc::Receiver<()>,
@@ -603,16 +723,14 @@ mod platform {
                     if count == 0 {
                         continue;
                     }
-                    samples.reserve(count);
-                    for frame in 0..count {
-                        let base = frame * block_align;
-                        let mut sum = 0.0f32;
-                        for ch in 0..channels {
-                            let off = base + ch * sample_bytes;
-                            sum += sample_format.decode(&buf[off..off + sample_bytes]);
-                        }
-                        samples.push(sum / channels as f32);
-                    }
+                    samples.extend(decode_samples(
+                        &buf,
+                        count,
+                        block_align,
+                        channels,
+                        sample_bytes,
+                        sample_format,
+                    ));
                 }
                 match stop_rx.recv_timeout(Duration::from_millis(10)) {
                     Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -621,6 +739,106 @@ mod platform {
             }
             let _ = audio_client.stop_stream();
             Ok((samples, sample_rate))
+        })();
+
+        if !ready_sent {
+            if let Err(e) = &result {
+                let _ = ready_tx.send(Err(e.clone()));
+            }
+        }
+        result
+    }
+
+    fn run_streaming(
+        ready_tx: mpsc::Sender<Result<(), String>>,
+        stop_rx: mpsc::Receiver<()>,
+        mut on_chunk: impl FnMut(Vec<f32>, u32) -> bool,
+    ) -> Result<(), String> {
+        let mut ready_sent = false;
+        let result = (|| -> Result<(), String> {
+            let enumerator = DeviceEnumerator::new()
+                .map_err(|e| format!("初始化系统音频设备枚举失败: {e}"))?;
+            let device = enumerator
+                .get_default_device(Direction::Render)
+                .map_err(|e| format!("找不到默认音频输出设备: {e}"))?;
+            let mut audio_client = device
+                .get_iaudioclient()
+                .map_err(|e| format!("打开音频输出设备失败: {e}"))?;
+
+            let format = audio_client
+                .get_mixformat()
+                .map_err(|e| format!("读取输出音频格式失败: {e}"))?;
+            let sample_format = SampleFormat::detect(&format)?;
+            let sample_rate = format.get_samplespersec();
+            let channels = format.get_nchannels().max(1) as usize;
+            let block_align = format.get_blockalign() as usize;
+            let sample_bytes = sample_format.bytes_per_sample();
+            if sample_rate == 0 || block_align < channels * sample_bytes {
+                return Err("输出音频格式无效".to_string());
+            }
+
+            let mode = StreamMode::PollingShared {
+                autoconvert: false,
+                buffer_duration_hns: 2_000_000,
+            };
+            audio_client
+                .initialize_client(&format, Direction::Capture, mode, None)
+                .map_err(|e| format!("初始化系统输出收录失败: {e}"))?;
+
+            let capture_client = audio_client
+                .get_audiocaptureclient()
+                .map_err(|e| format!("获取系统输出捕获接口失败: {e}"))?;
+            let buffer_frames = audio_client
+                .get_buffer_size()
+                .map_err(|e| format!("读取系统音频缓冲区大小失败: {e}"))?;
+            let mut buf = vec![0u8; buffer_frames as usize * block_align];
+
+            audio_client
+                .start_stream()
+                .map_err(|e| format!("启动系统输出收录失败: {e}"))?;
+            let _ = ready_tx.send(Ok(()));
+            ready_sent = true;
+
+            let mut stopped = false;
+            loop {
+                loop {
+                    let next = capture_client
+                        .get_next_packet_size()
+                        .map_err(|e| format!("读取系统音频数据包失败: {e}"))?;
+                    let Some(frames) = next else { break };
+                    if frames == 0 {
+                        break;
+                    }
+                    let (got, _info) = capture_client
+                        .read_from_device(&mut buf)
+                        .map_err(|e| format!("读取系统音频数据失败: {e}"))?;
+                    let count = got as usize;
+                    if count == 0 {
+                        continue;
+                    }
+                    let samples = decode_samples(
+                        &buf,
+                        count,
+                        block_align,
+                        channels,
+                        sample_bytes,
+                        sample_format,
+                    );
+                    if !on_chunk(samples, sample_rate) {
+                        stopped = true;
+                        break;
+                    }
+                }
+                if stopped {
+                    break;
+                }
+                match stop_rx.recv_timeout(Duration::from_millis(10)) {
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+            let _ = audio_client.stop_stream();
+            Ok(())
         })();
 
         if !ready_sent {
@@ -650,6 +868,34 @@ mod platform {
 
         match ready_rx.recv_timeout(Duration::from_secs(10)) {
             Ok(Ok(())) => Ok(Capture { stop_tx, handle }),
+            Ok(Err(e)) => {
+                let _ = handle.join();
+                Err(e)
+            }
+            Err(_) => Err("系统音频收录启动超时".to_string()),
+        }
+    }
+
+    pub fn start_streaming(
+        on_chunk: impl FnMut(Vec<f32>, u32) -> bool + Send + 'static,
+    ) -> Result<super::StreamingCapture, String> {
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+
+        let handle = std::thread::spawn(move || {
+            if let Err(e) = wasapi::initialize_mta().ok() {
+                let msg = format!("初始化系统音频 COM 失败: {e}");
+                let _ = ready_tx.send(Err(msg));
+                return;
+            }
+            let _ = run_streaming(ready_tx, stop_rx, on_chunk);
+            unsafe {
+                wasapi::deinitialize();
+            }
+        });
+
+        match ready_rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(super::StreamingCapture::new(stop_tx, handle)),
             Ok(Err(e)) => {
                 let _ = handle.join();
                 Err(e)

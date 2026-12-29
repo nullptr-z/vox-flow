@@ -133,7 +133,13 @@ impl Vad {
 /// Start continuous listening.
 /// `on_speech(true/false)` fires when speech begins/ends; `on_chunk` receives each utterance.
 /// `input_device` selects the microphone; `None` or an empty name uses the system default.
-pub fn start<F, G>(on_chunk: F, on_speech: G, input_device: Option<String>) -> Result<Continuous, String>
+/// `listen_output` captures the current output device instead of the microphone.
+pub fn start<F, G>(
+    on_chunk: F,
+    on_speech: G,
+    input_device: Option<String>,
+    listen_output: bool,
+) -> Result<Continuous, String>
 where
     F: Fn(Vec<f32>, u32) + Send + 'static,
     G: Fn(bool) + Send + 'static,
@@ -145,72 +151,107 @@ where
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
     let handle = std::thread::spawn(move || {
-        let host = cpal::default_host();
-        let device = match selected.as_deref() {
-            Some(name) => match crate::recorder::find_input_device(&host, name) {
-                Ok(device) => device,
-                Err(e) => {
-                    crate::diag::log(&format!("{e}; 回退到系统默认麦克风"));
-                    match host.default_input_device() {
-                        Some(device) => device,
-                        None => {
-                            let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
-                            return;
-                        }
-                    }
+        let (sample_tx, sample_rx) = mpsc::channel::<(Vec<f32>, u32)>();
+        let mut output_capture = None;
+        let mut mic_stream = None;
+
+        if listen_output {
+            if !crate::capture::available() {
+                let _ = ready_tx.send(Err(
+                    "当前系统暂不支持收录电脑播放的声音（仅 macOS 14.2+ / Windows 支持）"
+                        .to_string(),
+                ));
+                return;
+            }
+            let tx = sample_tx.clone();
+            match crate::capture::start_streaming(move |samples, rate| {
+                tx.send((samples, rate)).is_ok()
+            }) {
+                Ok(capture) => {
+                    output_capture = Some(capture);
+                    let _ = ready_tx.send(Ok(()));
                 }
-            },
-            None => match host.default_input_device() {
-                Some(device) => device,
-                None => {
-                    let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
                     return;
                 }
-            },
-        };
-        let supported = match device.default_input_config() {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = ready_tx.send(Err(format!("读取麦克风配置失败: {e}")));
-                return;
             }
-        };
-        let rate = supported.sample_rate();
-        let channels = supported.channels() as usize;
-        let format = supported.sample_format();
-        let config: StreamConfig = supported.into();
+        } else {
+            let host = cpal::default_host();
+            let device = match selected.as_deref() {
+                Some(name) => match crate::recorder::find_input_device(&host, name) {
+                    Ok(device) => device,
+                    Err(e) => {
+                        crate::diag::log(&format!("{e}; 回退到系统默认麦克风"));
+                        match host.default_input_device() {
+                            Some(device) => device,
+                            None => {
+                                let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
+                                return;
+                            }
+                        }
+                    }
+                },
+                None => match host.default_input_device() {
+                    Some(device) => device,
+                    None => {
+                        let _ = ready_tx.send(Err("找不到麦克风设备".to_string()));
+                        return;
+                    }
+                },
+            };
+            let supported = match device.default_input_config() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("读取麦克风配置失败: {e}")));
+                    return;
+                }
+            };
+            let rate = supported.sample_rate();
+            let channels = supported.channels() as usize;
+            let format = supported.sample_format();
+            let config: StreamConfig = supported.into();
 
-        let (sample_tx, sample_rx) = mpsc::channel::<Vec<f32>>();
-        let err_fn = |err: cpal::Error| eprintln!("监听流错误: {err}");
-        let stream = match format {
-            SampleFormat::F32 => build_input::<f32>(&device, config, channels, sample_tx, err_fn),
-            SampleFormat::I16 => build_input::<i16>(&device, config, channels, sample_tx, err_fn),
-            SampleFormat::I32 => build_input::<i32>(&device, config, channels, sample_tx, err_fn),
-            SampleFormat::I8 => build_input::<i8>(&device, config, channels, sample_tx, err_fn),
-            SampleFormat::U16 => build_input::<u16>(&device, config, channels, sample_tx, err_fn),
-            SampleFormat::U8 => build_input::<u8>(&device, config, channels, sample_tx, err_fn),
-            other => Err(format!("不支持的麦克风采样格式: {other}")),
-        };
-        let stream = match stream {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = ready_tx.send(Err(e));
+            let err_fn = |err: cpal::Error| eprintln!("监听流错误: {err}");
+            let tx = sample_tx.clone();
+            let stream = match format {
+                SampleFormat::F32 => build_input::<f32>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::I16 => build_input::<i16>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::I32 => build_input::<i32>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::I8 => build_input::<i8>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::U16 => build_input::<u16>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::U8 => build_input::<u8>(&device, config, channels, tx, rate, err_fn),
+                other => Err(format!("不支持的麦克风采样格式: {other}")),
+            };
+            let stream = match stream {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            if let Err(e) = stream.play() {
+                let _ = ready_tx.send(Err(format!("启动监听失败: {e}")));
                 return;
             }
-        };
-        if let Err(e) = stream.play() {
-            let _ = ready_tx.send(Err(format!("启动监听失败: {e}")));
-            return;
+            mic_stream = Some(stream);
+            let _ = ready_tx.send(Ok(()));
         }
-        let _ = ready_tx.send(Ok(()));
 
-        let mut vad = Vad::new(rate);
-        let frame_len = vad.frame_len;
+        let mut vad: Option<Vad> = None;
+        let mut sample_rate = 0u32;
         let mut pending: Vec<f32> = Vec::new();
+        let mut was_active = false;
 
         loop {
             match sample_rx.recv_timeout(Duration::from_millis(80)) {
-                Ok(chunk) => pending.extend_from_slice(&chunk),
+                Ok((chunk, rate)) => {
+                    if vad.is_none() {
+                        vad = Some(Vad::new(rate));
+                    }
+                    sample_rate = rate;
+                    pending.extend_from_slice(&chunk);
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -218,23 +259,30 @@ where
                 break;
             }
 
+            let Some(vad) = vad.as_mut() else { continue };
+            let frame_len = vad.frame_len;
             let mut offset = 0;
             while pending.len() - offset >= frame_len {
                 let frame = &pending[offset..offset + frame_len];
                 let (transition, chunk) = vad.feed(frame);
                 offset += frame_len;
                 if let Some(active) = transition {
+                    was_active = active;
                     on_speech(active);
                 }
                 if let Some(chunk) = chunk {
-                    on_chunk(chunk, rate);
+                    on_chunk(chunk, sample_rate);
                 }
             }
             if offset > 0 {
                 pending.drain(..offset);
             }
         }
-        drop(stream);
+        if was_active {
+            on_speech(false);
+        }
+        drop(mic_stream);
+        drop(output_capture);
     });
 
     match ready_rx.recv() {
@@ -251,7 +299,8 @@ fn build_input<T>(
     device: &cpal::Device,
     config: StreamConfig,
     channels: usize,
-    tx: Sender<Vec<f32>>,
+    tx: Sender<(Vec<f32>, u32)>,
+    rate: u32,
     err_fn: impl FnMut(cpal::Error) + Send + 'static,
 ) -> Result<Stream, String>
 where
@@ -275,7 +324,7 @@ where
                         mono.push(sum / frame.len() as f32);
                     }
                 }
-                let _ = tx.send(mono);
+                let _ = tx.send((mono, rate));
             },
             err_fn,
             None,

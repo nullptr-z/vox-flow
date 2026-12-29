@@ -29,16 +29,16 @@ pub const WHISPER_MODELS: &[WhisperModelSpec] = &[
     WhisperModelSpec {
         key: "medium",
         file: "ggml-medium-q5_0.bin",
-        label: "Whisper 语音识别 · Medium（默认，均衡）",
-        note: "ggml-medium-q5_0 · 约 514MB · 速度与精度均衡，纯 CPU 也可用",
+        label: "Whisper 语音转写 · Medium（均衡）",
+        note: "ggml-medium-q5_0 · 约 514MB · 多语言，速度与精度均衡",
         size: 539_212_467,
         sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
     },
     WhisperModelSpec {
         key: "large-v3-turbo",
         file: "ggml-large-v3-turbo-q5_0.bin",
-        label: "Whisper 语音识别 · Large v3 Turbo（可选，更准）",
-        note: "ggml-large-v3-turbo-q5_0 · 约 547MB · 识别更准，速度与 Medium 接近，可随时切换",
+        label: "Whisper 语音转写 · Large v3 Turbo（更准）",
+        note: "ggml-large-v3-turbo-q5_0 · 约 547MB · 多语言，识别更准，可随时切换",
         size: 574_041_195,
         sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     },
@@ -126,9 +126,16 @@ pub struct ModelFileInfo {
     pub label: String,
     pub note: String,
     pub group: String,
+    /// Required by the currently selected engine; missing required models
+    /// trigger the first-run download guidance and the settings warning dot.
     pub required: bool,
+    /// Part of the recommended Chinese bundle, pre-checked on first launch
+    /// even when the model is not the currently active engine (e.g. ZipVoice
+    /// stays available as a lightweight fallback).
+    pub default_download: bool,
     pub installed: bool,
-    /// Currently selected model (only meaningful for the Whisper entries).
+    /// Selected by the current settings (transcription / cloning engine, or
+    /// the feature that consumes this model). This is what "使用中" means.
     pub active: bool,
 }
 
@@ -363,11 +370,11 @@ pub fn find_qwen3tts(app: &AppHandle) -> Option<PathBuf> {
 }
 
 pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
-    let engine = crate::settings::clone_engine(app);
-    let qwen_selected = engine != "zipvoice";
-    let stt_engine = crate::settings::stt_engine(app);
-    let sensevoice_selected = stt_engine == "sensevoice";
-    let selected_whisper = crate::settings::whisper_model(app);
+    let settings = crate::settings::snapshot(app);
+    let qwen_selected = settings.clone_engine != "zipvoice";
+    let sensevoice_selected = settings.stt_engine == "sensevoice";
+    let selected_whisper = settings.whisper_model.as_str();
+    let zh_lm_installed = find_zh_lm(app).is_some();
     let mut out = Vec::new();
     for spec in WHISPER_MODELS {
         out.push(ModelFileInfo {
@@ -376,49 +383,52 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             note: spec.note.to_string(),
             group: "语音转写".to_string(),
             required: !sensevoice_selected && spec.key == selected_whisper,
+            default_download: false,
             installed: find_whisper_file(app, spec.file).is_some(),
             active: !sensevoice_selected && spec.key == selected_whisper,
         });
     }
     out.push(ModelFileInfo {
         id: "sensevoice".to_string(),
-        label: "SenseVoice 中文语音识别（SenseVoice-Small）".to_string(),
-        note: "model.int8.onnx + tokens.txt · 约 228MB · 中文识别更准、速度更快（转写引擎选 SenseVoice 时必需）"
-            .to_string(),
+        label: "SenseVoice 中文语音转写".to_string(),
+        note: "约 228MB · 中文识别更准、速度更快，适合中文日常使用".to_string(),
         group: "语音转写".to_string(),
         required: sensevoice_selected,
+        default_download: true,
         installed: find_sensevoice(app).is_some(),
         active: sensevoice_selected,
     });
     out.push(ModelFileInfo {
         id: "zh_lm".to_string(),
-        label: "中文句子纠错模型（RoBERTa 掩码语言模型）".to_string(),
-        note: "chinese-roberta-wwm-ext int8 · 约 99MB · 下载后结合整句上下文修正同音字，只做同音置换、不改写句子".to_string(),
+        label: "整句同音纠错模型（可选）".to_string(),
+        note: "约 99MB · 结合整句上下文修正同音错字；开启「整句纠错」开关时自动下载"
+            .to_string(),
         group: "转写纠错".to_string(),
         required: false,
-        installed: find_zh_lm(app).is_some(),
-        active: false,
+        default_download: false,
+        installed: zh_lm_installed,
+        active: settings.zh_lm_correct,
     });
     out.extend([
         ModelFileInfo {
             id: "qwen3tts".to_string(),
-            label: "Qwen3-TTS 零样本克隆模型（高音质）".to_string(),
-            note: "1.7B Base Q4_K_M + 12Hz tokenizer · 约 1.5GB · 克隆引擎选 Qwen3-TTS 时必需"
-                .to_string(),
+            label: "Qwen3-TTS 声音克隆（高音质）".to_string(),
+            note: "约 1.5GB · 音色更像本人，支持显卡加速；默认下载".to_string(),
             group: "音色克隆".to_string(),
             required: qwen_selected,
+            default_download: true,
             installed: find_qwen3tts(app).is_some(),
-            active: false,
+            active: qwen_selected,
         },
         ModelFileInfo {
             id: "zipvoice".to_string(),
-            label: "ZipVoice 零样本克隆模型（轻量）".to_string(),
-            note: "encoder + decoder + vocos + 词典 · 下载约 170MB · 克隆引擎选 ZipVoice 时必需"
-                .to_string(),
+            label: "ZipVoice 声音克隆（轻量）".to_string(),
+            note: "约 170MB · 体积小、纯 CPU 可用；默认下载".to_string(),
             group: "音色克隆".to_string(),
             required: !qwen_selected,
+            default_download: true,
             installed: find_zipvoice(app).is_some(),
-            active: false,
+            active: !qwen_selected,
         },
     ]);
     for p in crate::hotwords::PACKS {
@@ -428,19 +438,22 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             note: p.note.to_string(),
             group: "热词组".to_string(),
             required: false,
+            default_download: false,
             installed: find_hotword(app, p.file_name).is_some(),
-            active: false,
+            active: settings.hotword_packs.iter().any(|id| id == p.id),
         });
     }
     for p in crate::piper::list_presets(app) {
+        let id = format!("piper:{}", p.id);
         out.push(ModelFileInfo {
-            id: format!("piper:{}", p.id),
+            id: id.clone(),
             label: format!("Piper 语音 · {}", p.label),
             note: format!("{} · 可选（不装则使用系统 TTS）", p.note),
             group: "可选合成语音".to_string(),
             required: false,
+            default_download: false,
             installed: p.installed,
-            active: false,
+            active: settings.voice == id,
         });
     }
     out
@@ -1059,7 +1072,7 @@ fn download_hotword(app: &AppHandle, pack: &crate::hotwords::HotwordPack) -> Res
     download_from_mirrors(app, &id, &urls, &tmp, 0, pack.size_hint, pack.file_name)?;
     emit_progress(app, &id, "progress", 99, "正在校验热词包…");
     let count = match std::fs::read_to_string(&tmp) {
-        Ok(text) => crate::hotwords::parse_lexicon(&text).len(),
+        Ok(text) => crate::hotwords::parse_pack_lexicon(pack, &text).len(),
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
             return Err(format!("读取热词包失败: {e}"));

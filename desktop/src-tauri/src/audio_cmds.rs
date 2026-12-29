@@ -34,7 +34,7 @@ pub fn start_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(),
         .map_err(|_| "监听状态异常".to_string())?
         .is_some();
     if listening {
-        return Err("请先停止持续监听".to_string());
+        return Err("请先停止连续转写".to_string());
     }
     stop_player(&state);
     let (input_device, listen_output) = state
@@ -136,7 +136,7 @@ pub fn start_continuous(
         .lock()
         .map_err(|_| "监听状态异常".to_string())?;
     if guard.is_some() {
-        return Err("已在持续监听中".to_string());
+        return Err("已在连续转写中".to_string());
     }
     stop_player(&state);
     ensure_stt_model(&app)?;
@@ -187,10 +187,10 @@ pub fn start_continuous(
     let app_speech = app.clone();
     let alive_chunk = alive.clone();
     let alive_speech = alive.clone();
-    let input_device = state
+    let (input_device, listen_output) = state
         .settings
         .lock()
-        .map(|s| s.input_device.clone())
+        .map(|s| (s.input_device.clone(), s.listen_output))
         .unwrap_or_default();
     let continuous = crate::continuous::start(
         move |samples, rate| {
@@ -214,6 +214,7 @@ pub fn start_continuous(
             }
         },
         Some(input_device),
+        listen_output,
     )?;
 
     state.speech_active.store(false, Ordering::Relaxed);
@@ -483,10 +484,11 @@ fn run_stream(
 ) -> Result<(Vec<f32>, bool), String> {
     let device = playback_device(state, force_mic)?;
     stop_player(state);
-    let app_done = app.clone();
-    let (player, sink) = crate::player::play_stream(device.as_deref(), src_rate, move || {
-        settle_status(&app_done, "speaking");
-    })?;
+    let (player, sink) = crate::player::play_stream(
+        device.as_deref(),
+        src_rate,
+        playback_finished(app.clone()),
+    )?;
     let stopped = sink.stopped_flag();
     if let Ok(mut guard) = state.player.lock() {
         *guard = Some(player);
@@ -543,15 +545,30 @@ pub(crate) fn play_audio_inner(
 ) -> Result<(), String> {
     stop_player(state);
     let device = playback_device(state, force_mic)?;
-    let app_done = app.clone();
-    let player = crate::player::play_file(Path::new(path), device.as_deref(), move || {
-        settle_status(&app_done, "speaking");
-    })?;
+    let player = crate::player::play_file(
+        Path::new(path),
+        device.as_deref(),
+        playback_finished(app.clone()),
+    )?;
     if let Ok(mut guard) = state.player.lock() {
         *guard = Some(player);
     }
     emit_status_with_text(app, state, "speaking", text);
     Ok(())
+}
+
+/// Completion callback for the playback thread. It must not call status/UI code
+/// directly: on macOS those calls dispatch synchronously to the main thread,
+/// while the main thread may be inside `stop_player` joining this very thread
+/// (the sync `stop_audio` command), which deadlocks the app. Queue the update
+/// on the main thread instead so the playback thread can always exit.
+fn playback_finished(app: AppHandle) -> impl FnOnce() + Send + 'static {
+    move || {
+        let app = app.clone();
+        let _ = app.clone().run_on_main_thread(move || {
+            settle_status(&app, "speaking");
+        });
+    }
 }
 
 #[tauri::command(async)]

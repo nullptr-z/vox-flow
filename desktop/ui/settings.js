@@ -62,6 +62,52 @@ function makeRowButton(label, onClick, disabled = false) {
   return btn;
 }
 
+function renderModelDependencies() {
+  const el = $("zhLmModelStatus");
+  if (el) {
+    const f = modelById("zh_lm");
+    if (!f) {
+      el.textContent = "";
+      el.className = "model-state";
+    } else if (!f.installed) {
+      el.textContent = state.modelBusy ? "下载中…" : "需下载";
+      el.className = "model-state" + (state.modelBusy ? " active" : "");
+    } else if (state.settings.zh_lm_correct) {
+      el.textContent = "使用中";
+      el.className = "model-state active";
+    } else {
+      el.textContent = "已下载";
+      el.className = "model-state";
+    }
+  }
+
+  const badge = $("cloneModelBadge");
+  const desc = $("cloneModelDesc");
+  const status = $("cloneModelStatus");
+  const action = $("cloneModelAction");
+  if (!badge || !desc || !status || !action) return;
+  const cloneId = state.settings.clone_engine === "zipvoice" ? "zipvoice" : "qwen3tts";
+  const cloneName = cloneId === "zipvoice" ? "ZipVoice" : "Qwen3-TTS";
+  const model = modelById(cloneId);
+  const installed = Boolean(model && model.installed);
+  badge.className = "model-badge" + (installed ? " ok" : "");
+  badge.textContent = installed ? "已就绪" : "待下载";
+  desc.textContent = `当前使用 ${cloneName}。${installed ? "已就绪" : "首次创建音色前需要先下载这个模型。"}也可以在「模型与语音」里切换或重新下载。`;
+  status.textContent = installed ? "使用中" : "未下载";
+  status.className = "status" + (installed ? " ok" : "");
+  action.textContent = installed ? "管理模型" : "去下载";
+}
+
+function openCloneModelSetupIfNeeded() {
+  const cloneId = state.settings.clone_engine === "zipvoice" ? "zipvoice" : "qwen3tts";
+  const model = modelById(cloneId);
+  if (!model || model.installed) return true;
+  const cloneName = cloneId === "zipvoice" ? "ZipVoice" : "Qwen3-TTS";
+  openSettings("models");
+  setStatus(`请先下载${cloneName}声音克隆模型，再创建或使用音色`, "error");
+  return false;
+}
+
 function renderHotwordPacks() {
   const list = $("hotwordPackList");
   if (!list) return;
@@ -69,6 +115,9 @@ function renderHotwordPacks() {
   list.innerHTML = "";
   for (const f of packs) {
     const packId = f.id.slice("hotword:".length);
+    const enabled = (state.settings.hotword_packs || []).includes(packId);
+    const progress = state.modelProgress[`hotword:${packId}`];
+    const downloading = Boolean(state.modelBusy && progress);
     const row = document.createElement("div");
     row.className = "setting-row";
     const info = document.createElement("div");
@@ -76,8 +125,14 @@ function renderHotwordPacks() {
     const labelRow = document.createElement("span");
     labelRow.className = "hotword-pack-label";
     const dot = document.createElement("span");
-    dot.className = "dot" + (f.installed ? " ok" : "");
-    dot.title = f.installed ? "已下载" : "未下载（开启时自动下载）";
+    dot.className = "dot" + (f.installed && enabled ? " ok" : "");
+    dot.title = f.installed
+      ? enabled
+        ? "使用中"
+        : "已下载，未开启"
+      : enabled
+      ? "已开启，等待下载"
+      : "未下载（开启时自动下载）";
     const label = document.createElement("span");
     label.className = "setting-label";
     label.textContent = f.label;
@@ -85,7 +140,11 @@ function renderHotwordPacks() {
     labelRow.appendChild(label);
     const note = document.createElement("span");
     note.className = "setting-note";
-    note.textContent = f.installed ? f.note : `${f.note} · 未下载`;
+    note.textContent = downloading
+      ? `${f.note} · 下载中…`
+      : f.installed
+      ? `${f.note} · ${enabled ? "使用中" : "已下载，未开启"}`
+      : `${f.note} · ${enabled ? "已开启，待下载" : "未下载"}`;
     info.appendChild(labelRow);
     info.appendChild(note);
     const sw = document.createElement("label");
@@ -94,7 +153,8 @@ function renderHotwordPacks() {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.dataset.hotwordPack = packId;
-    input.checked = (state.settings.hotword_packs || []).includes(packId);
+    input.checked = enabled;
+    input.disabled = state.modelBusy;
     const slider = document.createElement("span");
     slider.className = "slider";
     sw.appendChild(input);
@@ -105,74 +165,193 @@ function renderHotwordPacks() {
   }
 }
 
+const MODEL_GROUP_META = {
+  语音转写: {
+    title: "语音转写（说话 → 文字）",
+    desc: "中文推荐 SenseVoice；Whisper 适合英文和多语言。点「使用」直接切换，未下载的模型可点「下载并使用」。",
+  },
+  音色克隆: {
+    title: "音色克隆（文字 → 我的声音）",
+    desc: "Qwen3-TTS 音质更像本人；ZipVoice 更轻、速度更快。点「使用」直接切换，未下载的模型可点「下载并使用」。",
+  },
+  转写纠错: {
+    title: "转写纠错",
+    desc: "配合「整句纠错」开关使用；也可以在这里直接下载并开启。",
+  },
+};
+
+const MODEL_GROUP_ORDER = ["语音转写", "音色克隆", "转写纠错"];
+
+function modelById(id) {
+  return state.modelFiles.find((f) => f.id === id);
+}
+
 function updateDownloadBtn() {
-  const pending = [...state.modelSelected].filter((id) => {
-    const f = state.modelFiles.find((x) => x.id === id);
-    return f && !f.installed;
-  });
-  const btn = $("downloadModelsBtn");
+  const btn = $("downloadRecommendedBtn");
+  if (!btn) return;
+  const pending = state.modelFiles.filter(
+    (f) => (f.default_download || f.required) && !f.installed
+  );
   btn.disabled = state.modelBusy || pending.length === 0;
-  btn.textContent = !state.modelBusy && pending.length ? `下载所选（${pending.length}）` : "下载所选";
+  btn.textContent = state.modelBusy
+    ? "下载中…"
+    : pending.length
+    ? `下载推荐模型（${pending.length} 个）`
+    : "推荐模型已就绪";
+  const status = $("modelSetupStatus");
+  if (status) {
+    if (state.modelBusy) {
+      status.textContent = "正在下载，请保持网络连接";
+      status.className = "status busy";
+    } else if (pending.length) {
+      status.textContent = "首次使用请下载；之后可在这里切换模型";
+      status.className = "status";
+    } else {
+      status.textContent = "已就绪，可以开始使用";
+      status.className = "status ok";
+    }
+  }
+  const badge = $("modelSetupBadge");
+  if (badge) {
+    badge.className = "model-badge" + (!pending.length ? " ok" : "");
+    badge.textContent = !pending.length ? "已就绪" : "待下载";
+  }
+}
+
+function hasMissingRequiredModel() {
+  return state.modelFiles.some((f) => f.required && !f.installed);
+}
+
+function openModelSetupIfNeeded() {
+  if (!hasMissingRequiredModel()) return true;
+  openSettings("models");
+  setStatus("请先下载当前需要的模型，再开始使用", "error");
+  return false;
 }
 
 function updateModelBadge() {
-  const missing = state.modelFiles.some((f) => f.required && !f.installed);
-  $("settingsBtn").classList.toggle("warn", missing);
-  $("settingsBtn").title = missing ? "设置（缺少必要模型）" : "设置";
+  const missingRequired = hasMissingRequiredModel();
+  $("settingsBtn").classList.toggle("warn", missingRequired);
+  $("settingsBtn").title = missingRequired ? "设置（缺少必要模型）" : "设置";
+  const banner = $("setupBanner");
+  if (banner) {
+    // Only block the main flow for required models. The recommended bundle
+    // can still be completed later from the models page.
+    banner.hidden = !missingRequired;
+    const text = $("setupBannerText");
+    if (text) text.textContent = "首次使用需要下载语音模型";
+  }
+}
+
+function modelActionKind(f) {
+  if ((f.id || "").startsWith("whisper:") || f.id === "sensevoice") return "stt";
+  if (f.id === "qwen3tts" || f.id === "zipvoice") return "clone";
+  if (f.id === "zh_lm") return "zh_lm";
+  return "other";
+}
+
+async function activateModel(f) {
+  const kind = modelActionKind(f);
+  let patch = null;
+  let label = f.label;
+  if (kind === "stt") {
+    if (f.id === "sensevoice") {
+      patch = { stt_engine: "sensevoice" };
+      label = "SenseVoice 中文转写";
+    } else {
+      patch = {
+        stt_engine: "whisper",
+        whisper_model: f.id.slice("whisper:".length),
+      };
+      label = f.label;
+    }
+  } else if (kind === "clone") {
+    patch = { clone_engine: f.id === "zipvoice" ? "zipvoice" : "qwen3" };
+    label = f.id === "zipvoice" ? "ZipVoice" : "Qwen3-TTS";
+  } else if (kind === "zh_lm") {
+    patch = { zh_lm_correct: true };
+    label = "整句纠错";
+  } else {
+    return true;
+  }
+  const ok = await patchSettings(patch);
+  if (!ok) return false;
+  await Promise.all([loadModelFiles(), loadVoices()]);
+  setStatus(`已切换为${label}`, "ok");
+  return true;
+}
+
+async function useModel(f) {
+  if (state.modelBusy) return;
+  if (!f.installed) {
+    const ok = await downloadModelIds([f.id]);
+    if (!ok) return;
+  }
+  await activateModel(f);
 }
 
 function renderModelFiles() {
   const list = $("modelFileList");
+  if (!list) return;
   list.innerHTML = "";
-  let lastGroup = null;
-  for (const f of state.modelFiles) {
-    if (f.group !== lastGroup) {
-      lastGroup = f.group;
-      const g = document.createElement("div");
-      g.className = "model-group";
-      g.textContent = f.group;
-      list.appendChild(g);
-    }
-    const row = makeModelRow(f.label, f.note);
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.className = "model-check";
-    check.checked = f.installed || state.modelSelected.has(f.id);
-    check.disabled = f.installed || state.modelBusy;
-    check.addEventListener("change", () => {
-      if (check.checked) state.modelSelected.add(f.id);
-      else state.modelSelected.delete(f.id);
-      updateDownloadBtn();
-    });
-    row.insertBefore(check, row.firstChild);
+  const groups = MODEL_GROUP_ORDER.map((key) => ({
+    key,
+    items: state.modelFiles.filter(
+      (f) => f.group === key && !f.id.startsWith("hotword:") && !f.id.startsWith("piper:")
+    ),
+  })).filter((g) => g.items.length);
+  for (const { key, items } of groups) {
+    const meta = MODEL_GROUP_META[key] || { title: key, desc: "" };
+    const head = document.createElement("div");
+    head.className = "model-group-head";
+    const title = document.createElement("div");
+    title.className = "model-group";
+    title.textContent = meta.title;
+    const desc = document.createElement("div");
+    desc.className = "model-group-desc";
+    desc.textContent = meta.desc;
+    head.appendChild(title);
+    head.appendChild(desc);
+    list.appendChild(head);
 
-    const isWhisper = (f.id || "").startsWith("whisper:");
-    const isSenseVoice = f.id === "sensevoice";
-    if ((isWhisper || isSenseVoice) && f.installed && !f.active) {
-      row.appendChild(
-        makeRowButton("使用", async () => {
-          const patch = isWhisper
-            ? {
-                whisper_model: f.id.slice("whisper:".length),
-                stt_engine: "whisper",
-              }
-            : { stt_engine: "sensevoice" };
-          const ok = await patchSettings(patch);
-          if (!ok) return;
-          state.modelSelectionInitialized = false;
-          await loadModelFiles();
-          setStatus(`已切换语音识别：${f.label}`, "ok");
-        })
+    for (const f of items) {
+      const row = makeModelRow(
+        f.label + (f.default_download ? "（推荐）" : ""),
+        f.note
       );
-    }
-    if (f.installed) {
-      const badge = document.createElement("span");
-      badge.className = "model-badge ok";
-      badge.textContent = (isWhisper || isSenseVoice) && f.active ? "使用中" : "已安装";
-      row.appendChild(badge);
-    } else {
+      const kind = modelActionKind(f);
+      const stateText = document.createElement("span");
+      stateText.className = "model-state";
+      if (f.active && f.installed) {
+        stateText.textContent = "使用中";
+        stateText.classList.add("active");
+      } else if (f.installed) {
+        stateText.textContent = "已下载";
+      } else {
+        stateText.textContent = "未下载";
+      }
+      row.appendChild(stateText);
+
+      if (f.active && f.installed) {
+        // The state text is the whole status: no action needed.
+      } else if (f.installed) {
+        row.appendChild(
+          makeRowButton(kind === "zh_lm" ? "开启" : "使用", () => useModel(f))
+        );
+      } else {
+        const label = f.active
+          ? "下载"
+          : kind === "zh_lm"
+          ? "下载并开启"
+          : kind === "other"
+          ? "下载"
+          : "下载并使用";
+        const btn = makeRowButton(label, () => useModel(f), state.modelBusy);
+        row.appendChild(btn);
+      }
+
       const prog = state.modelProgress[f.id];
-      if (prog) {
+      if (prog && !f.installed) {
         const wrap = document.createElement("div");
         wrap.className = "model-progress";
         const bar = document.createElement("div");
@@ -190,10 +369,12 @@ function renderModelFiles() {
         wrap.appendChild(text);
         row.querySelector(".model-info").appendChild(wrap);
       }
+      list.appendChild(row);
     }
-    list.appendChild(row);
   }
   updateDownloadBtn();
+  updateModelBadge();
+  renderModelDependencies();
 }
 
 async function loadModelFiles() {
@@ -205,22 +386,14 @@ async function loadModelFiles() {
     return;
   }
   state.modelFiles = files || [];
-  if (!state.modelSelectionInitialized) {
-    state.modelSelectionInitialized = true;
-    for (const f of state.modelFiles) {
-      // Required models are checked by default; Piper TTS stays optional.
-      if (f.required && !f.installed) state.modelSelected.add(f.id);
-    }
-  }
   for (const f of state.modelFiles) {
-    if (f.installed) {
-      state.modelSelected.delete(f.id);
-      delete state.modelProgress[f.id];
-    }
+    if (f.installed) delete state.modelProgress[f.id];
   }
   updateModelBadge();
   renderModelFiles();
   renderHotwordPacks();
+  renderModelDependencies();
+  if (typeof renderPiperSection === "function") renderPiperSection();
 }
 
 function onModelProgress(payload) {
@@ -229,27 +402,27 @@ function onModelProgress(payload) {
   const kind = payload.phase === "error" ? "error" : payload.phase === "done" ? "ok" : "busy";
   setModelFileStatus(payload.message || "", kind);
   renderModelFiles();
+  renderHotwordPacks();
 }
 
-async function downloadSelectedModels() {
-  if (state.modelBusy) return;
-  const ids = [...state.modelSelected].filter((id) => {
-    const f = state.modelFiles.find((x) => x.id === id);
+async function downloadModelIds(ids) {
+  if (state.modelBusy) return false;
+  const pending = [...new Set(ids)].filter((id) => {
+    const f = modelById(id);
     return f && !f.installed;
   });
-  if (!ids.length) {
-    setModelFileStatus("请先勾选要下载的模型", "error");
-    return;
-  }
+  if (!pending.length) return true;
   state.modelBusy = true;
   state.modelProgress = {};
   setModelFileStatus("准备下载…", "busy");
   renderModelFiles();
   try {
-    await invoke("download_model_files", { ids });
-    setModelFileStatus("所选模型已下载完成", "ok");
+    await invoke("download_model_files", { ids: pending });
+    setModelFileStatus("模型已下载完成", "ok");
+    return true;
   } catch (e) {
     setModelFileStatus(String(e), "error");
+    return false;
   } finally {
     state.modelBusy = false;
     await loadModelFiles();
@@ -258,6 +431,17 @@ async function downloadSelectedModels() {
       setStatus("模型已就绪，可以开始使用", "ok");
     }
   }
+}
+
+async function downloadSelectedModels() {
+  const ids = state.modelFiles
+    .filter((f) => (f.default_download || f.required) && !f.installed)
+    .map((f) => f.id);
+  if (!ids.length) {
+    setModelFileStatus("推荐模型都已下载", "ok");
+    return;
+  }
+  await downloadModelIds(ids);
 }
 
 /* ---------- optional Piper TTS models ---------- */
@@ -276,56 +460,63 @@ async function renderPiperSection() {
     setModelStatus(String(e), "error");
     return;
   }
-  $("piperSummary").textContent = models.length
-    ? `系统语音 + ${models.length} 个 Piper 模型`
-    : "系统语音（macOS say / Windows SAPI）";
+  const installedById = new Map((models || []).map((m) => [`piper:${m.id}`, m]));
+  const presets = (state.modelFiles || []).filter((f) => f.id.startsWith("piper:"));
+  const installedCount = (models || []).length;
+  $("piperSummary").textContent = installedCount
+    ? `${installedCount} 个已下载`
+    : "未下载（使用系统语音）";
+
   const installed = $("installedList");
   installed.innerHTML = "";
-  if (!models.length) {
+  const seen = new Set();
+  const addRow = (title, note, model, fileId) => {
+    const row = makeModelRow(title, note);
+    const active = model
+      ? state.settings.voice === `piper:${model.id}`
+      : false;
+    const stateText = document.createElement("span");
+    stateText.className = "model-state" + (active ? " active" : "");
+    stateText.textContent = active ? "使用中" : model ? "已下载" : "未下载";
+    row.appendChild(stateText);
+    if (model) {
+      seen.add(`piper:${model.id}`);
+      if (!active) {
+        row.appendChild(
+          makeRowButton("使用", async () => {
+            await loadVoices();
+            await selectVoice(`piper:${model.id}`);
+            closeSettings();
+            setStatus(`已选择语音模型「${model.name}」`, "ok");
+          })
+        );
+      }
+      row.appendChild(makeRowButton("删除", () => removeModel(model.id)));
+    } else {
+      row.appendChild(
+        makeRowButton("下载", async () => {
+          const ok = await downloadModelIds([fileId]);
+          if (ok) setModelStatus("下载完成，可在顶部声音列表中选择", "ok");
+        })
+      );
+    }
+    installed.appendChild(row);
+  };
+
+  for (const f of presets) {
+    const model = installedById.get(f.id);
+    addRow(f.label, f.note, model, f.id);
+  }
+  for (const m of models || []) {
+    if (seen.has(`piper:${m.id}`)) continue;
+    const note = `${m.language || "未知语言"} · ${m.sample_rate}Hz · ${m.speakers} 说话人`;
+    addRow(m.name, note, m, `piper:${m.id}`);
+  }
+  if (!installed.children.length) {
     const empty = document.createElement("div");
     empty.className = "model-note";
-    empty.textContent = "暂无（默认使用系统 TTS）";
+    empty.textContent = "暂无 Piper 模型。默认使用系统语音，需要时可在上方下载。";
     installed.appendChild(empty);
-    return;
-  }
-  for (const m of models) {
-    const note = `${m.language || "未知语言"} · ${m.sample_rate}Hz · ${m.speakers} 说话人`;
-    const row = makeModelRow(m.name, note);
-    row.appendChild(
-      makeRowButton("使用", async () => {
-        await loadVoices();
-        await selectVoice(`piper:${m.id}`);
-        closeSettings();
-        setStatus(`已选择语音模型「${m.name}」`, "ok");
-      })
-    );
-    row.appendChild(makeRowButton("删除", () => removeModel(m.id)));
-    installed.appendChild(row);
-  }
-}
-
-async function importModel() {
-  if (state.modelBusy) return;
-  try {
-    const path = await invoke("pick_piper_model");
-    if (!path) return;
-    state.modelBusy = true;
-    setModelStatus("正在导入模型…", "busy");
-    try {
-      const m = await invoke("install_piper_model", { path });
-      await loadVoices();
-      await selectVoice(`piper:${m.id}`);
-      setStatus(`已导入语音模型「${m.name}」并选中`, "ok");
-      setModelStatus(`已导入「${m.name}」`, "ok");
-    } catch (e) {
-      setModelStatus(String(e), "error");
-    } finally {
-      state.modelBusy = false;
-      await renderPiperSection();
-      await loadModelFiles();
-    }
-  } catch (e) {
-    setModelStatus(String(e), "error");
   }
 }
 
@@ -506,6 +697,8 @@ async function toggleCorpusRecording() {
       setCorpusStatus(String(e), "error");
     }
   } else {
+    if (!openModelSetupIfNeeded()) return;
+    if (!openCloneModelSetupIfNeeded()) return;
     setCorpusStatus("正在准备录制…", "busy");
     try {
       await invoke("start_corpus_recording");
@@ -534,6 +727,8 @@ async function removeCorpusFile(path) {
 
 async function enrollFromCorpus() {
   if (!state.corpusSelected.size) return;
+  if (!openModelSetupIfNeeded()) return;
+  if (!openCloneModelSetupIfNeeded()) return;
   $("corpusEnrollBtn").disabled = true;
   const paths = [...state.corpusSelected];
   const language = $("language").value;
@@ -617,10 +812,10 @@ async function renderVoiceProfiles() {
     }
     if (!p.legacy) {
       row.appendChild(
-        makeRowButton("修改文字", async () => {
+        makeRowButton("音转文校正", async () => {
           const edited = await openRefTextModal({
-            title: `修改录音文字 · ${p.name}`,
-            desc: "文字要和录音内容一致，保存后立即生效。",
+            title: `音转文校正 · ${p.name}`,
+            desc: "这是这段参考录音自动转写出来的文字。它要和录音实际说的话一致，会影响克隆合成效果；修正识别错误。保存后立即生效。",
             text: p.reference_text || "",
             confirmLabel: "保存",
           });
@@ -740,7 +935,7 @@ async function saveMobileMic(enabled) {
 
 const SETTINGS_TABS = {
   general: { title: "通用", subtitle: "快捷键、悬浮窗与声音" },
-  models: { title: "模型与语音", subtitle: "转写、音色克隆与可选合成语音模型" },
+  models: { title: "模型与语音", subtitle: "下载模型、选择转写和克隆方式" },
   clone: { title: "我的音色", subtitle: "录制声音，创建和管理我的音色" },
 };
 
@@ -766,15 +961,18 @@ function switchSettingsTab(tab) {
 // Resize the main window for the settings view (handled in Rust so the saved
 // geometry lives outside the webview and survives page reloads).
 function setSettingsWindow(open) {
-  if (!invoke) return;
-  invoke("set_settings_window", { open }).catch((e) => {
+  if (!invoke) return Promise.resolve();
+  return invoke("set_settings_window", { open }).catch((e) => {
     console.error("调整设置窗口失败", e);
   });
 }
 
-async function openSettings() {
+async function openSettings(tab) {
+  if (typeof closeTrace === "function" && $("traceModal") && !$("traceModal").hidden) {
+    await closeTrace();
+  }
   $("settingsModal").hidden = false;
-  switchSettingsTab(state.settingsTab || "general");
+  switchSettingsTab(tab || state.settingsTab || "general");
   setModelStatus("");
   setModelFileStatus("");
   setCorpusStatus("");
@@ -798,6 +996,6 @@ function closeSettings() {
   if (state.capturingHotkey) stopHotkeyCapture();
   stopCorpusTimer();
   $("settingsModal").hidden = true;
-  setSettingsWindow(false);
+  return setSettingsWindow(false);
 }
 

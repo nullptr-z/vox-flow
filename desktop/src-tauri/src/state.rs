@@ -206,12 +206,10 @@ fn set_floating_width(app: &AppHandle, width: f64) {
     if size.width == target_w {
         return;
     }
-    let right = pos.x + size.width as i32;
+    // Expand/shrink around the pill's center so both edges move equally.
+    let new_x = pos.x + (size.width as i32 - target_w as i32) / 2;
     let _ = win.set_size(tauri::LogicalSize::new(width, FLOATING_HEIGHT));
-    let _ = win.set_position(tauri::PhysicalPosition::new(
-        right - target_w as i32,
-        pos.y,
-    ));
+    let _ = win.set_position(tauri::PhysicalPosition::new(new_x, pos.y));
 }
 
 /// If the current status is `expected`, move to idle (or recording if continuous
@@ -299,51 +297,82 @@ fn with_zh_lm_engine<T>(
     f(engine)
 }
 
-/// Optional second correction pass: context-aware homophone fixes with the
-/// local Chinese masked-LM model. Silently skipped when the model is not
-/// installed or disabled; failures never fail the transcription.
-fn apply_zh_lm(
+/// Apply the shared post-ASR correction pipeline. ASR engines keep their raw
+/// output in `raw_text`; this function alone derives the user-visible `text`.
+/// Chinese is first converted to simplified form for matching, then fixed typo
+/// rules / hotword lexicons propose candidates and the optional context model
+/// selects among them. Without a usable model, only conservative candidates
+/// are applied.
+fn apply_correction(
     app: &AppHandle,
     state: &AppState,
     tr: &mut Transcription,
     glossary: &crate::correct::Glossary,
     recent: &[String],
 ) {
-    if tr.language.split(['-', '_']).next().unwrap_or("") != "zh" || tr.text.is_empty() {
+    if tr.language.split(['-', '_']).next().unwrap_or("") != "zh" || tr.raw_text.is_empty() {
         return;
     }
-    let enabled = state
+    let (typo_fixes, model_enabled) = state
         .settings
         .lock()
-        .map(|s| s.zh_lm_correct)
-        .unwrap_or(true);
-    if !enabled || crate::models::find_zh_lm(app).is_none() {
-        return;
-    }
+        .map(|s| (s.zh_correct, s.zh_lm_correct))
+        .unwrap_or((true, true));
+    let simplified = character_converter::traditional_to_simplified(&tr.raw_text).into_owned();
+    let asr_text = tr.raw_text.clone();
     let started = std::time::Instant::now();
-    let input = tr.text.clone();
     let cancel = state.transcribe_cancel.clone();
-    let result = with_zh_lm_engine(app, state, |engine| {
-        engine.correct_with_recent(&input, Some(glossary), recent, Some(&cancel))
-    });
-    match result {
-        Ok(fixed) => {
-            if fixed != tr.text {
-                crate::diag::log(&format!(
-                    "zh-lm correction ({:.2}s): {} -> {}",
-                    started.elapsed().as_secs_f32(),
-                    tr.text,
-                    fixed
-                ));
-                tr.text = fixed;
-            } else {
-                crate::diag::log(&format!(
-                    "zh-lm: no change ({:.2}s)",
-                    started.elapsed().as_secs_f32()
-                ));
+    let run_without_model = || {
+        crate::correct::correct_with_model_traced(
+            &asr_text,
+            &simplified,
+            typo_fixes,
+            Some(glossary),
+            recent,
+            None,
+            None,
+        )
+    };
+
+    let result = if model_enabled && crate::models::find_zh_lm(app).is_some() {
+        match with_zh_lm_engine(app, state, |engine| {
+            crate::correct::correct_with_model_traced(
+                &asr_text,
+                &simplified,
+                typo_fixes,
+                Some(glossary),
+                recent,
+                Some(engine),
+                Some(&cancel),
+            )
+        }) {
+            Ok(fixed) => Ok(fixed),
+            Err(e) => {
+                crate::diag::log(&format!("zh-lm skipped, conservative fallback: {e}"));
+                run_without_model()
             }
         }
-        Err(e) => crate::diag::log(&format!("zh-lm skipped: {e}")),
+    } else {
+        run_without_model()
+    };
+
+    match result {
+        Ok(trace) => {
+            if trace.corrected_text != tr.raw_text {
+                crate::diag::log(&format!(
+                    "correction ({:.2}s): {} -> {}",
+                    started.elapsed().as_secs_f32(),
+                    tr.raw_text,
+                    trace.corrected_text
+                ));
+            }
+            tr.text = trace.corrected_text.clone();
+            tr.correction = Some(trace);
+        }
+        Err(e) => {
+            crate::diag::log(&format!("correction skipped: {e}"));
+            tr.text = simplified;
+        }
     }
 }
 
@@ -355,29 +384,19 @@ pub(crate) fn transcribe_cached(
     language: &str,
     duration: f64,
 ) -> Result<Transcription, String> {
-    let (stt_engine, correct_zh, hotword_packs, custom_hotwords, recent_enabled) = state
+    let (stt_engine, hotword_packs, custom_hotwords, recent_enabled) = state
         .settings
         .lock()
         .map(|s| {
             (
                 s.stt_engine.clone(),
-                s.zh_correct,
                 s.hotword_packs.clone(),
                 s.custom_hotwords.clone(),
                 s.recent_hotwords,
             )
         })
-        .unwrap_or((String::new(), true, Vec::new(), Vec::new(), false));
+        .unwrap_or((String::new(), Vec::new(), Vec::new(), false));
     let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
-    let recent = if recent_enabled {
-        state
-            .recent_terms
-            .lock()
-            .map(|r| r.snapshot())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
     let mut result = if stt_engine == "sensevoice" {
         with_sensevoice_engine(app, state, |engine| {
             crate::sensevoice::transcribe_samples(
@@ -386,9 +405,6 @@ pub(crate) fn transcribe_cached(
                 sample_rate,
                 language,
                 duration,
-                correct_zh,
-                &hotwords,
-                &recent,
                 Some(state.transcribe_cancel.clone()),
             )
         })
@@ -421,9 +437,7 @@ pub(crate) fn transcribe_cached(
             sample_rate,
             language,
             duration,
-            correct_zh,
             &hotwords,
-            &recent,
             Some(state.transcribe_cancel.clone()),
         )
     };
@@ -448,7 +462,7 @@ fn finish_transcription(
     } else {
         Vec::new()
     };
-    apply_zh_lm(app, state, tr, glossary, &recent);
+    apply_correction(app, state, tr, glossary, &recent);
     if recent_enabled {
         if let Ok(mut recent) = state.recent_terms.lock() {
             recent.observe_text(glossary, &tr.raw_text);
@@ -463,29 +477,19 @@ pub(crate) fn transcribe_audio_file(
     audio_path: &Path,
     language: &str,
 ) -> Result<Transcription, String> {
-    let (stt_engine, correct_zh, hotword_packs, custom_hotwords, recent_enabled) = state
+    let (stt_engine, hotword_packs, custom_hotwords, recent_enabled) = state
         .settings
         .lock()
         .map(|s| {
             (
                 s.stt_engine.clone(),
-                s.zh_correct,
                 s.hotword_packs.clone(),
                 s.custom_hotwords.clone(),
                 s.recent_hotwords,
             )
         })
-        .unwrap_or((String::new(), true, Vec::new(), Vec::new(), false));
+        .unwrap_or((String::new(), Vec::new(), Vec::new(), false));
     let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
-    let recent = if recent_enabled {
-        state
-            .recent_terms
-            .lock()
-            .map(|r| r.snapshot())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
     state.transcribe_cancel.store(false, Ordering::Relaxed);
     let mut result = if stt_engine == "sensevoice" {
         with_sensevoice_engine(app, state, |engine| {
@@ -493,9 +497,6 @@ pub(crate) fn transcribe_audio_file(
                 engine,
                 audio_path,
                 language,
-                correct_zh,
-                &hotwords,
-                &recent,
                 Some(state.transcribe_cancel.clone()),
             )
         })
@@ -505,9 +506,7 @@ pub(crate) fn transcribe_audio_file(
             &model,
             audio_path,
             language,
-            correct_zh,
             &hotwords,
-            &recent,
             Some(state.transcribe_cancel.clone()),
         )
     };

@@ -13,9 +13,9 @@ const state = {
     send_hotkey: "",
     language: "zh",
     whisper_model: "medium",
-    stt_engine: "whisper",
+    stt_engine: "sensevoice",
     zh_correct: true,
-    zh_lm_correct: true,
+    zh_lm_correct: false,
     hotword_packs: [],
     custom_hotwords: [],
     recent_hotwords: false,
@@ -43,6 +43,7 @@ const state = {
   synthesizing: false,
   listening: false,
   outputPath: null,
+  lastCorrection: null,
   recTimer: null,
   recStart: 0,
   held: false,
@@ -52,8 +53,6 @@ const state = {
   settingsTab: "general",
   modelBusy: false,
   modelFiles: [],
-  modelSelected: new Set(),
-  modelSelectionInitialized: false,
   modelProgress: {},
   corpusRecording: false,
   corpusStartedAt: 0,
@@ -158,6 +157,7 @@ function renderSettings() {
   if ($("zhCorrect")) $("zhCorrect").checked = s.zh_correct !== false;
   if ($("zhLmCorrect")) $("zhLmCorrect").checked = s.zh_lm_correct !== false;
   if ($("recentHotwords")) $("recentHotwords").checked = s.recent_hotwords === true;
+  if (typeof renderModelDependencies === "function") renderModelDependencies();
   document.querySelectorAll("input[data-hotword-pack]").forEach((cb) => {
     cb.checked = (s.hotword_packs || []).includes(cb.dataset.hotwordPack);
   });
@@ -187,17 +187,6 @@ function renderSettings() {
   if ($("qwen3SubtalkerValue")) $("qwen3SubtalkerValue").textContent = qSub.toFixed(2);
   if ($("qwen3Icl")) $("qwen3Icl").checked = Boolean(s.qwen3_icl);
   const engine = s.clone_engine === "zipvoice" ? "zipvoice" : "qwen3";
-  document.querySelectorAll(".engine-btn").forEach((b) => {
-    const active = engine === b.dataset.engine;
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-selected", active ? "true" : "false");
-  });
-  const sttEngine = s.stt_engine === "sensevoice" ? "sensevoice" : "whisper";
-  document.querySelectorAll(".stt-engine-btn").forEach((b) => {
-    const active = sttEngine === b.dataset.sttEngine;
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-selected", active ? "true" : "false");
-  });
   document.querySelectorAll("[data-engine-group]").forEach((el) => {
     el.hidden = el.dataset.engineGroup !== engine;
   });
@@ -223,12 +212,19 @@ function renderSettings() {
   }
   $("hotkeyHint").textContent =
     s.mode === "continuous"
-      ? "开始 / 停止监听"
+      ? "开始 / 停止连续转写"
       : s.listen_output
-      ? "按住收听电脑声音 · 松开转写"
+      ? "按住录电脑声音 · 松开转写"
       : "按住录音 · 松开转写";
   if ($("listenOutput")) $("listenOutput").checked = Boolean(s.listen_output);
-  if ($("listenToggle")) $("listenToggle").hidden = s.mode === "continuous";
+  if ($("listenToggle")) {
+    $("listenToggle").title = s.mode === "continuous"
+      ? "开启后，连续转写会收录电脑正在播放的声音，而不是麦克风（需要系统音频录制权限，macOS 14.2+ / Windows）"
+      : "开启后，按住说话会录制电脑正在播放的声音，而不是麦克风（需要系统音频录制权限，macOS 14.2+ / Windows）";
+    if ($("listenToggleText")) {
+      $("listenToggleText").textContent = s.mode === "continuous" ? "收听" : "录电脑声";
+    }
+  }
   renderRecordButton();
 }
 
@@ -241,12 +237,12 @@ function renderRecordButton() {
   if (state.busy) {
     label.textContent = "转写中… 点击取消";
   } else if (continuous) {
-    label.textContent = state.listening ? "停止监听" : "开始监听";
+    label.textContent = state.listening ? "停止转写" : "开始转写";
   } else {
     label.textContent = state.recording
       ? "松开转写"
       : state.settings.listen_output
-      ? "按住收听"
+      ? "录电脑声"
       : "按住说话";
   }
 }
@@ -571,8 +567,8 @@ async function loadVoices() {
     console.error(e);
   }
   $("piperSummary").textContent = piperModels.length
-    ? `${piperModels.length} 个已安装`
-    : "未安装（系统 TTS 兜底）";
+    ? `${piperModels.length} 个已下载`
+    : "未下载（系统 TTS 兜底）";
   select.innerHTML = "";
   if (!voices.length) {
     for (const [name, locale] of [
@@ -704,6 +700,7 @@ function wireRefTextModal() {
 
 async function enrollVoice() {
   if (state.busy || state.recording || state.listening || state.synthesizing) return;
+  if (!openCloneModelSetupIfNeeded()) return;
   try {
     const path = await invoke("pick_audio");
     if (!path) return;

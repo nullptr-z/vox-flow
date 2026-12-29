@@ -1,6 +1,7 @@
 //! Persistent user settings stored as JSON next to the app config directory.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -22,8 +23,8 @@ pub struct Settings {
     /// Selected Whisper ggml model key: "medium" (default), "large-v3-turbo"
     /// or "large-v3" (see `models::WHISPER_MODELS`).
     pub whisper_model: String,
-    /// Speech-to-text engine: "whisper" (default) or "sensevoice"
-    /// (SenseVoice-Small ONNX, stronger on Chinese).
+    /// Speech-to-text engine: "sensevoice" (default, Chinese-focused) or
+    /// "whisper" (multilingual).
     pub stt_engine: String,
     /// Conservative Chinese homophone typo correction after Whisper transcription.
     pub zh_correct: bool,
@@ -44,7 +45,8 @@ pub struct Settings {
     pub voice: String,
     /// "hold" (push-to-talk) or "continuous" (always listening).
     pub mode: String,
-    /// "收听": push-to-talk records system output audio instead of the mic.
+    /// "收听": push-to-talk and continuous capture record the system output
+    /// device instead of the microphone.
     pub listen_output: bool,
     pub auto_copy: bool,
     pub auto_play: bool,
@@ -57,6 +59,10 @@ pub struct Settings {
     pub send_device: String,
     /// Show the floating status pill.
     pub floating: bool,
+    /// Last user-placed floating pill position, stored as the horizontal center
+    /// and top edge in physical pixels. `None` uses the default top-right spot.
+    pub floating_center_x: Option<i32>,
+    pub floating_top_y: Option<i32>,
     /// Local SOCKS5 proxy port on 127.0.0.1 used for model downloads.
     /// Empty (default) means no proxy (direct connection).
     pub proxy_port: String,
@@ -64,7 +70,8 @@ pub struct Settings {
     pub zipvoice_speed: f32,
     /// ZipVoice classifier-free guidance (1.0 = off, larger = closer to prompt).
     pub zipvoice_guidance: f32,
-    /// Zero-shot cloning engine for "我的音色": "qwen3" (default) or "zipvoice".
+    /// Zero-shot cloning engine for "我的音色": "qwen3" (default, higher
+    /// quality) or "zipvoice" (lightweight).
     pub clone_engine: String,
     /// Qwen3-TTS talker sampling temperature (higher = more varied delivery).
     pub qwen3_temperature: f32,
@@ -86,9 +93,12 @@ impl Default for Settings {
             send_hotkey: String::new(),
             language: "zh".to_string(),
             whisper_model: "medium".to_string(),
-            stt_engine: "whisper".to_string(),
+            stt_engine: "sensevoice".to_string(),
             zh_correct: true,
-            zh_lm_correct: true,
+            // The model is an explicit opt-in: turning the switch on downloads
+            // it and enables correction, so a fresh install never shows an
+            // "enabled" feature whose model is silently missing.
+            zh_lm_correct: false,
             hotword_packs: Vec::new(),
             custom_hotwords: Vec::new(),
             recent_hotwords: false,
@@ -101,6 +111,8 @@ impl Default for Settings {
             output_device: String::new(),
             send_device: String::new(),
             floating: true,
+            floating_center_x: None,
+            floating_top_y: None,
             proxy_port: String::new(),
             zipvoice_speed: crate::zipvoice::DEFAULT_SPEED,
             zipvoice_guidance: crate::zipvoice::DEFAULT_GUIDANCE,
@@ -128,8 +140,8 @@ impl Settings {
         if crate::models::whisper_spec(&self.whisper_model).is_none() {
             self.whisper_model = "medium".to_string();
         }
-        if self.stt_engine != "sensevoice" {
-            self.stt_engine = "whisper".to_string();
+        if self.stt_engine != "whisper" && self.stt_engine != "sensevoice" {
+            self.stt_engine = "sensevoice".to_string();
         }
         self.voice = self.voice.trim().to_string();
         if self.mode != "continuous" {
@@ -161,7 +173,7 @@ impl Settings {
             }
         }
         self.custom_hotwords = custom;
-        if self.clone_engine != "zipvoice" {
+        if self.clone_engine != "qwen3" && self.clone_engine != "zipvoice" {
             self.clone_engine = "qwen3".to_string();
         }
         if !self.zipvoice_speed.is_finite() {
@@ -225,15 +237,17 @@ pub fn proxy_url(app: &AppHandle) -> Option<String> {
     }
 }
 
-/// Currently selected cloning engine ("qwen3" or "zipvoice").
-pub fn clone_engine(app: &AppHandle) -> String {
+/// A consistent snapshot of the current settings (in-memory first, disk
+/// fallback for early startup). Callers that render several model/feature
+/// states should use this instead of reading individual fields.
+pub fn snapshot(app: &AppHandle) -> Settings {
     use crate::state::AppState;
     if let Some(state) = app.try_state::<AppState>() {
         if let Ok(s) = state.settings.lock() {
-            return s.clone_engine.clone();
+            return s.clone();
         }
     }
-    load(app).clone_engine
+    load(app)
 }
 
 /// Currently selected Whisper model key ("medium", "large-v3-turbo", "large-v3").
@@ -334,6 +348,22 @@ fn sanitize_devices(settings: &mut Settings) -> bool {
 }
 
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
+    let _guard = lock_save();
+    save_unlocked(app, settings)
+}
+
+/// Serialize settings-file replacement across foreground saves and the
+/// debounced floating-window position writer.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn lock_save() -> MutexGuard<'static, ()> {
+    SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Write settings while the caller holds [`lock_save`]. Kept separate so a
+/// caller can also update the in-memory snapshot before releasing the lock,
+/// preventing a stale snapshot from overwriting a newer settings save.
+pub(crate) fn save_unlocked(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let path = settings_path(app).ok_or_else(|| "无法获取配置目录".to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| {

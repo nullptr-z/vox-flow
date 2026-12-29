@@ -29,7 +29,10 @@ use ort::session::Session;
 use ort::value::Tensor;
 use pinyin::{Pinyin, ToPinyin};
 
-use crate::correct::Glossary;
+use crate::correct::{
+    apply_candidate_edits, resolve_candidate_overlaps, CandidateSelection, CandidateSource,
+    CorrectionCandidate, Glossary, MatchKind,
+};
 
 pub const MODEL_FILE: &str = "model_int8.onnx";
 pub const VOCAB_FILE: &str = "vocab.txt";
@@ -50,6 +53,7 @@ const CANDIDATES_PER_POS: usize = 12;
 /// MLM drift to a different word, so they need a much larger contextual gain
 /// than exact homophones. The glossary stage applies the same idea with
 /// stricter term constraints.
+#[cfg(test)]
 const ALLOW_NEAR_PINYIN: bool = true;
 
 /// Accept a candidate that forms a known dictionary word when the original
@@ -65,9 +69,10 @@ const MARGIN_UNSUPPORTED: f32 = 7.5;
 /// preposition directly before a verb (`请在检查` → `请再检查`), or a candidate
 /// that completes a recently seen exact proper name. The model still has to
 /// prefer the replacement; context only relaxes an otherwise strict rule.
-const MARGIN_UNSUPPORTED_CONTEXT: f32 = 2.5;
+const MARGIN_UNSUPPORTED_CONTEXT: f32 = 2.4;
 /// Near-pinyin swaps need a much larger contextual margin than exact
 /// homophones because they can drift to a different word.
+#[cfg(test)]
 const MARGIN_NEAR_PINYIN: f32 = 11.0;
 /// Real-word swaps need the candidate word to be at least this many times
 /// more frequent than the original (视屏 4 → 视频 1854). Rejects 老师 → 老是.
@@ -77,6 +82,13 @@ const REAL_WORD_FREQ_RATIO: f64 = 4.0;
 const MAX_REAL_WORD_ORIGINAL_FREQ: usize = 10;
 /// Minimum jieba frequency for a word-formed replacement.
 const MIN_NEW_WORD_FREQ: usize = 10;
+/// Inside a name-like context, turning an unknown sequence into a common
+/// dictionary word is risky (地渊孢林 → 地缘...). Require a much stronger
+/// contextual gain than ordinary non-word → word repairs.
+const MARGIN_NAME_COMMON_WORD: f32 = 4.5;
+/// How much better the contextual model must score a non-preferred spelling
+/// before it may override the lexicon's first candidate for the same pinyin.
+const CANONICAL_OVERRIDE_MARGIN: f32 = 12.0;
 
 fn is_han(ch: char) -> bool {
     matches!(ch as u32, 0x3400..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FFFF)
@@ -312,6 +324,7 @@ impl Engine {
     }
 
     /// Correct pinyin-preserving homophone errors in a Chinese sentence chunk.
+    #[cfg(test)]
     fn correct_chunk(
         &mut self,
         chunk: &str,
@@ -469,12 +482,570 @@ impl Engine {
         Ok(chars.into_iter().collect())
     }
 
+    /// Return `(hard_proper, name_like)` for the character at `ci`.
+    ///
+    /// `hard_proper` means the character is inside a recognized person/place/
+    /// organization token; generic model edits must never rewrite it. A
+    /// `name_like` context additionally covers syllables next to a name and
+    /// unlisted multi-character names. Those still allow high-confidence
+    /// corrections, but a rewrite that turns them into a common dictionary word
+    /// needs a much larger model gain.
+    fn name_context(chars: &[char], ci: usize) -> (bool, bool) {
+        let text: String = chars.iter().collect();
+        let tokens = jieba().tokenize(&text, jieba_rs::TokenizeMode::Default, false);
+        struct Tok {
+            start: usize,
+            end: usize,
+            proper: bool,
+            single_han: bool,
+            name_piece: bool,
+            verb: bool,
+        }
+        let mut infos = Vec::new();
+        let mut char_start = 0usize;
+        for token in tokens {
+            let len = token.word.chars().count();
+            let char_end = char_start + len;
+            let tag = jieba()
+                .tag(token.word, false)
+                .into_iter()
+                .next()
+                .map(|t| t.tag)
+                .unwrap_or("");
+            let proper = tag.starts_with("nr")
+                || tag.starts_with("ns")
+                || tag.starts_with("nt")
+                || tag.starts_with("nz");
+            let single_han = len == 1 && token.word.chars().next().map_or(false, is_han);
+            let first = tag.chars().next().unwrap_or('\0');
+            let function_word = tag != "uv"
+                && matches!(first, 'r' | 'p' | 'c' | 'u' | 'd' | 'e' | 'y' | 'o' | 'w' | 'q');
+            infos.push(Tok {
+                start: char_start,
+                end: char_end,
+                proper,
+                single_han,
+                name_piece: single_han && !function_word,
+                verb: tag.starts_with('v'),
+            });
+            char_start = char_end;
+        }
+
+        let Some(idx) = infos.iter().position(|t| ci >= t.start && ci < t.end) else {
+            return (false, false);
+        };
+        let hard_proper = infos[idx].proper;
+        let mut name_like = hard_proper;
+
+        // A single-character token next to a recognized name is usually part
+        // of that name too (e.g. the final syllable of a transliteration).
+        if infos[idx].single_han {
+            if idx > 0 && infos[idx - 1].proper {
+                name_like = true;
+            }
+            if idx + 1 < infos.len() && infos[idx + 1].proper {
+                name_like = true;
+            }
+        }
+
+        // A run of unknown one-character tokens is name-like, especially when
+        // it has no verb and spans at least four syllables. This protects
+        // unlisted place/character names without blocking ordinary two-
+        // character typo repairs such as 公圆 → 公园.
+        if infos[idx].name_piece {
+            let mut lo = idx;
+            while lo > 0 && infos[lo - 1].name_piece {
+                lo -= 1;
+            }
+            let mut hi = idx;
+            while hi + 1 < infos.len() && infos[hi + 1].name_piece {
+                hi += 1;
+            }
+            if infos[lo..=hi].iter().any(|t| t.proper) {
+                name_like = true;
+            }
+            if hi - lo + 1 >= 4 && !infos[lo..=hi].iter().any(|t| t.verb) {
+                name_like = true;
+            }
+        }
+        (hard_proper, name_like)
+    }
+
+    /// Fill `model_gain` for deterministic candidates by masking the whole
+    /// candidate span and comparing the replacement against the original
+    /// characters under identical sentence context. The source text is never
+    /// modified.
+    fn score_candidates(
+        &mut self,
+        text: &str,
+        candidates: &mut [CorrectionCandidate],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(), String> {
+        let chars: Vec<char> = text.chars().collect();
+        let n = chars.len();
+        if n == 0 || candidates.is_empty() {
+            return Ok(());
+        }
+        let mut ids: Vec<i64> = vec![self.cls_id];
+        let mut seq_of_char: Vec<Option<usize>> = vec![None; n];
+        for (ci, &ch) in chars.iter().enumerate() {
+            if ch.is_whitespace() {
+                continue;
+            }
+            let id = self.token_id_for(ch);
+            seq_of_char[ci] = Some(ids.len());
+            ids.push(id);
+        }
+        ids.push(self.sep_id);
+
+        let mut spans: Vec<(usize, usize)> = candidates
+            .iter()
+            .filter(|c| c.source != CandidateSource::Model)
+            .map(|c| (c.start, c.end))
+            .collect();
+        spans.sort_unstable();
+        spans.dedup();
+
+        for (start, end) in spans {
+            if start >= end || end > n || !chars[start..end].iter().all(|c| is_han(*c)) {
+                continue;
+            }
+            let mut masked_ids = ids.clone();
+            let mut valid = true;
+            for ci in start..end {
+                let Some(sp) = seq_of_char[ci] else {
+                    valid = false;
+                    break;
+                };
+                if ids[sp] == self.unk_id {
+                    valid = false;
+                    break;
+                }
+                masked_ids[sp] = self.mask_id;
+            }
+            if !valid {
+                continue;
+            }
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return Err("已取消转写".to_string());
+            }
+            let (_, vocab, logits) = self.forward(&masked_ids)?;
+            for cand in candidates
+                .iter_mut()
+                .filter(|c| c.start == start && c.end == end)
+            {
+                let replacement: Vec<char> = cand.replacement.chars().collect();
+                if replacement.len() != end - start
+                    || !replacement.iter().all(|c| is_han(*c))
+                {
+                    continue;
+                }
+                let mut gain = 0.0f32;
+                let mut ok = true;
+                for (offset, &cand_ch) in replacement.iter().enumerate() {
+                    let orig_ch = chars[start + offset];
+                    let (Some(&orig_id), Some(&cand_id)) = (
+                        self.char_ids.get(&orig_ch),
+                        self.char_ids.get(&cand_ch),
+                    ) else {
+                        ok = false;
+                        break;
+                    };
+                    let sp = seq_of_char[start + offset].unwrap_or(0);
+                    let row = &logits[sp * vocab..(sp + 1) * vocab];
+                    gain += row[cand_id as usize] - row[orig_id as usize];
+                }
+                if ok {
+                    cand.model_gain = gain;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Propose generic same-pinyin corrections from the masked LM without
+    /// applying them. These candidates join the deterministic candidate
+    /// library and are selected in a later global pass.
+    fn propose_chunk(
+        &mut self,
+        chunk: &str,
+        glossary: Option<&Glossary>,
+        recent: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Vec<CorrectionCandidate>, String> {
+        let chars: Vec<char> = chunk.chars().collect();
+        let n = chars.len();
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let protected = glossary
+            .map(|g| g.protected_chars(chunk))
+            .unwrap_or_else(|| vec![false; n]);
+
+        let mut ids: Vec<i64> = vec![self.cls_id];
+        let mut seq_of_char: Vec<Option<usize>> = vec![None; n];
+        for (ci, &ch) in chars.iter().enumerate() {
+            if ch.is_whitespace() {
+                continue;
+            }
+            let id = self.token_id_for(ch);
+            seq_of_char[ci] = Some(ids.len());
+            ids.push(id);
+        }
+        ids.push(self.sep_id);
+
+        let mut maskable: Vec<usize> = Vec::new();
+        for ci in (0..n).rev() {
+            let ch = chars[ci];
+            if !is_han(ch) || protected[ci] {
+                continue;
+            }
+            let Some(sp) = seq_of_char[ci] else {
+                continue;
+            };
+            let id = self.token_id_for(ch);
+            if id == self.unk_id || ids[sp] != id || !self.has_alternative(ch) {
+                continue;
+            }
+            maskable.push(ci);
+        }
+        if maskable.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut out: Vec<CorrectionCandidate> = Vec::new();
+        for pass in 0..PASSES {
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return Err("已取消转写".to_string());
+            }
+            let selected: Vec<usize> = maskable
+                .iter()
+                .enumerate()
+                .filter(|(ord, _)| ord % PASSES == pass)
+                .map(|(_, &ci)| ci)
+                .collect();
+            if selected.is_empty() {
+                continue;
+            }
+            let mut masked_ids = ids.clone();
+            let mut seq_positions: Vec<usize> = Vec::with_capacity(selected.len());
+            for &ci in &selected {
+                let sp = seq_of_char[ci].ok_or("对齐失败")?;
+                masked_ids[sp] = self.mask_id;
+                seq_positions.push(sp);
+            }
+            let (_, vocab, logits) = self.forward(&masked_ids)?;
+
+            for (ti, &ci) in selected.iter().enumerate() {
+                let orig = chars[ci];
+                let Some(&orig_id) = self.char_ids.get(&orig) else {
+                    continue;
+                };
+                let sp = seq_positions[ti];
+                let row = &logits[sp * vocab..(sp + 1) * vocab];
+                let orig_logit = row[orig_id as usize];
+                let orig_pinyin = plain_of(orig);
+                let orig_support = word_support(&chars, ci, orig);
+                let (hard_proper, name_like) = Self::name_context(&chars, ci);
+                let mut cands = self.candidates(orig, false);
+                cands.sort_by(|a, b| {
+                    row[b.1 as usize]
+                        .partial_cmp(&row[a.1 as usize])
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                for (cand, cand_id) in cands.into_iter().take(CANDIDATES_PER_POS) {
+                    let gain = row[cand_id as usize] - orig_logit;
+                    if gain <= 0.0 {
+                        continue;
+                    }
+                    let exact = orig_pinyin.is_some() && plain_of(cand) == orig_pinyin;
+                    // The generic stage only proposes exact homophones. Near
+                    // pinyin is reserved for explicit glossary candidates.
+                    if !exact {
+                        continue;
+                    }
+                    let cand_support = word_support(&chars, ci, cand);
+                    if std::env::var_os("VOX_FLOW_CAND_DEBUG").is_some() {
+                        eprintln!(
+                            "[model-cand] {orig} -> {cand} gain={gain:.6} orig_support={orig_support:?} cand_support={cand_support:?} pprep={} proper={} name_like={name_like}",
+                            prepositional_before_verb(&chars, ci),
+                            hard_proper
+                        );
+                    }
+                    let (accept, prior) = match (&orig_support, &cand_support) {
+                        (None, Some((cf, word))) => {
+                            let min_gain = if name_like {
+                                MARGIN_NAME_COMMON_WORD
+                            } else {
+                                MARGIN_NEW_WORD
+                            };
+                            let nominal = !name_like || is_nominal_word(word);
+                            (*cf >= MIN_NEW_WORD_FREQ && nominal && gain >= min_gain, 1)
+                        }
+                        (Some((of, _)), Some((cf, _))) => {
+                            (
+                                gain >= MARGIN_REAL_WORD
+                                    && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
+                                    && *of <= MAX_REAL_WORD_ORIGINAL_FREQ,
+                                2,
+                            )
+                        }
+                        (Some(_), None) => (false, 0),
+                        (None, None) => {
+                            let pos_conflict = prepositional_before_verb(&chars, ci);
+                            let recent_completion =
+                                completes_recent_term(&chars, ci, cand, recent);
+                            let threshold = if !name_like && (pos_conflict || recent_completion) {
+                                MARGIN_UNSUPPORTED_CONTEXT
+                            } else {
+                                MARGIN_UNSUPPORTED
+                            };
+                            (gain >= threshold, 3)
+                        }
+                    };
+                    if !accept {
+                        continue;
+                    }
+                    // A recognized proper-name token is never changed by the generic
+                    // stage; only an explicit glossary candidate may do that.
+                    if hard_proper {
+                        continue;
+                    }
+                    let context_supported = !name_like
+                        && (prepositional_before_verb(&chars, ci)
+                            || completes_recent_term(&chars, ci, cand, recent));
+                    out.push(CorrectionCandidate {
+                        start: ci,
+                        end: ci + 1,
+                        replacement: cand.to_string(),
+                        source: CandidateSource::Model,
+                        prior_score: prior,
+                        kind: None,
+                        exact_pinyin: true,
+                        canonical: false,
+                        model_gain: gain,
+                        context_supported,
+                        general_vocabulary: false,
+                    });
+                    break;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Candidate-library entry point: deterministic candidates are scored in
+    /// the original sentence context, generic model candidates are proposed,
+    /// and a single global pass selects non-overlapping edits.
+    #[cfg(test)]
+    pub fn correct_with_candidates(
+        &mut self,
+        text: &str,
+        candidates: Vec<CorrectionCandidate>,
+        glossary: Option<&Glossary>,
+        recent: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<String, String> {
+        self.correct_with_candidates_traced(text, candidates, glossary, recent, cancel)
+            .map(|selection| selection.corrected_text)
+    }
+
+    /// Traced variant of [`Self::correct_with_candidates`]. The returned
+    /// candidate list is the full library presented to the global selector;
+    /// `selected` is the subset that was actually applied.
+    pub fn correct_with_candidates_traced(
+        &mut self,
+        text: &str,
+        mut candidates: Vec<CorrectionCandidate>,
+        glossary: Option<&Glossary>,
+        recent: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<CandidateSelection, String> {
+        if text.is_empty() || !text.chars().any(is_han) {
+            return Ok(CandidateSelection {
+                corrected_text: text.to_string(),
+                candidates: Vec::new(),
+                selected: Vec::new(),
+            });
+        }
+        self.score_candidates(text, &mut candidates, cancel)?;
+        for (start, end) in chunk_ranges(text) {
+            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                return Err("已取消转写".to_string());
+            }
+            let chunk = &text[start..end];
+            let base = text[..start].chars().count();
+            let mut proposed = self.propose_chunk(chunk, glossary, recent, cancel)?;
+            for cand in &mut proposed {
+                cand.start += base;
+                cand.end += base;
+            }
+            candidates.extend(proposed);
+        }
+
+        let mut canonical_gains: HashMap<(usize, usize), f32> = HashMap::new();
+        for cand in &candidates {
+            if cand.source == CandidateSource::Glossary && cand.canonical {
+                canonical_gains
+                    .entry((cand.start, cand.end))
+                    .and_modify(|g| *g = g.max(cand.model_gain))
+                    .or_insert(cand.model_gain);
+            }
+        }
+
+        let text_chars: Vec<char> = text.chars().collect();
+        let noun_ranges_cache = noun_ranges(text);
+        let trace_candidates = candidates.clone();
+        let selected = resolve_candidate_overlaps(text.chars().count(), candidates, |cand| {
+            let debug = std::env::var_os("VOX_FLOW_CAND_DEBUG").is_some();
+            if debug {
+                let original: String = text
+                    .chars()
+                    .skip(cand.start)
+                    .take(cand.end.saturating_sub(cand.start))
+                    .collect();
+                eprintln!(
+                    "[cand] {original} -> {} {:?} kind={:?} exact_py={} general={} canonical={} prior={} gain={:.2}",
+                    cand.replacement,
+                    cand.source,
+                    cand.kind,
+                    cand.exact_pinyin,
+                    cand.general_vocabulary,
+                    cand.canonical,
+                    cand.prior_score,
+                    cand.model_gain
+                );
+            }
+            match cand.source {
+                CandidateSource::ExactTypo => {
+                    if cand.model_gain < -2.0 {
+                        None
+                    } else {
+                        Some(10_000.0 + cand.prior_score as f64 + cand.model_gain as f64)
+                    }
+                }
+                CandidateSource::Glossary => {
+                    // The MLM has a frequency bias against rare proper
+                    // names, so a strong lexicon prior may outweigh a
+                    // moderate negative gain. Near-pinyin remains stricter.
+                    let common_context = cand.kind == Some(MatchKind::CommonRelaxed);
+                    let min_gain = if cand.general_vocabulary {
+                        // Ordinary-vocabulary packs contain slang and common
+                        // phrases, not rare proper names. Keep their matches
+                        // exact-homophone only, and let the model reject
+                        // rewrites of recognized names or very short spans.
+                        if !cand.exact_pinyin {
+                            return None;
+                        }
+                        let replacement: Vec<char> = cand.replacement.chars().collect();
+                        let proper_edit = noun_ranges_cache.iter().any(|&(s, e, proper)| {
+                            proper
+                                && s < cand.end
+                                && e > cand.start
+                                && (s.max(cand.start)..e.min(cand.end)).any(|ci| {
+                                    replacement.get(ci - cand.start) != text_chars.get(ci)
+                                })
+                        });
+                        let noun_edit = noun_ranges_cache.iter().any(|&(s, e, proper)| {
+                            !proper
+                                && s < cand.end
+                                && e > cand.start
+                                && (s.max(cand.start)..e.min(cand.end)).any(|ci| {
+                                    replacement.get(ci - cand.start) != text_chars.get(ci)
+                                })
+                        });
+                        let candidate_noun_edit = noun_ranges(&cand.replacement)
+                            .iter()
+                            .any(|&(s, e, proper)| {
+                                !proper
+                                    && s < replacement.len()
+                                    && e > 0
+                                    && (s..e).any(|ci| {
+                                        text_chars.get(cand.start + ci) != replacement.get(ci)
+                                    })
+                            });
+                        if proper_edit {
+                            0.0
+                        } else if noun_edit && !candidate_noun_edit {
+                            4.0
+                        } else if cand.end.saturating_sub(cand.start) < 4 {
+                            0.0
+                        } else {
+                            -6.0
+                        }
+                    } else if common_context {
+                        3.0
+                    } else if cand.exact_pinyin {
+                        -8.0
+                    } else {
+                        2.0
+                    };
+                    if cand.model_gain < min_gain {
+                        return None;
+                    }
+                    if !cand.exact_pinyin {
+                        match cand.kind {
+                            Some(MatchKind::Custom) => {}
+                            Some(MatchKind::RareRelaxed) if cand.model_gain >= 4.0 => {}
+                            _ => return None,
+                        }
+                    }
+                    // A non-canonical spelling of the same pinyin must beat
+                    // the lexicon's preferred form by a wide contextual margin.
+                    if !cand.canonical {
+                        if let Some(canonical_gain) =
+                            canonical_gains.get(&(cand.start, cand.end))
+                        {
+                            if cand.model_gain < canonical_gain + CANONICAL_OVERRIDE_MARGIN {
+                                return None;
+                            }
+                        }
+                    }
+                    let near_penalty = if cand.exact_pinyin {
+                        0.0
+                    } else if cand.kind == Some(MatchKind::Custom) {
+                        1.0
+                    } else {
+                        4.0
+                    };
+                    Some(
+                        cand.prior_score as f64 / 10.0 + cand.model_gain as f64
+                            - near_penalty,
+                    )
+                }
+                CandidateSource::Model => {
+                    let threshold = if cand.context_supported {
+                        MARGIN_UNSUPPORTED_CONTEXT
+                    } else {
+                        match cand.prior_score {
+                            1 => 4.0,
+                            2 => 4.0,
+                            _ => 12.0,
+                        }
+                    };
+                    if cand.model_gain < threshold {
+                        None
+                    } else {
+                        Some((cand.model_gain - threshold) as f64 + 0.1)
+                    }
+                }
+            }
+        });
+        let corrected_text = apply_candidate_edits(text, &selected);
+        Ok(CandidateSelection {
+            corrected_text,
+            candidates: trace_candidates,
+            selected,
+        })
+    }
+
     /// Correct a whole transcribed text: split into sentence chunks and fix
     /// pinyin-preserving homophones with sentence context. Never rewrites
     /// unrelated text; returns the input unchanged when nothing qualifies.
     /// Context-aware variant that also accepts recent proper names as ranking
     /// evidence. It never adds a candidate that the model/glossary would not
     /// already consider.
+    #[cfg(test)]
     pub fn correct_with_recent(
         &mut self,
         text: &str,
@@ -497,6 +1068,43 @@ impl Engine {
         }
         Ok(out)
     }
+}
+
+/// Whether every jieba token in `word` is nominal. Used to keep a
+/// name-like context from turning into a verb phrase (e.g. 伯拉勒私 → 伯拉勒死).
+fn is_nominal_word(word: &str) -> bool {
+    let tags = jieba().tag(word, false);
+    !tags.is_empty() && tags.iter().all(|t| t.tag.starts_with('n'))
+}
+
+/// Character ranges of multi-character nouns in `text`, marked as proper names
+/// when jieba classifies them as person/place/organization/other-proper tokens.
+/// Used to keep ordinary-vocabulary corrections from rewriting an established
+/// noun into a different phrase unless the contextual model has strong evidence.
+fn noun_ranges(text: &str) -> Vec<(usize, usize, bool)> {
+    let mut out = Vec::new();
+    let mut char_start = 0usize;
+    for token in jieba().tokenize(text, jieba_rs::TokenizeMode::Default, false) {
+        let len = token.word.chars().count();
+        let char_end = char_start + len;
+        if len >= 2 {
+            let tag = jieba()
+                .tag(token.word, false)
+                .into_iter()
+                .next()
+                .map(|t| t.tag)
+                .unwrap_or("");
+            if tag.starts_with('n') {
+                let proper = tag.starts_with("nr")
+                    || tag.starts_with("ns")
+                    || tag.starts_with("nt")
+                    || tag.starts_with("nz");
+                out.push((char_start, char_end, proper));
+            }
+        }
+        char_start = char_end;
+    }
+    out
 }
 
 /// Best jieba dictionary word (2–4 chars, all Han) containing position `ci`
@@ -695,7 +1303,7 @@ mod tests {
             ("这个问题的答案很明现。", "这个问题的答案很明显。"),
             ("请把文件发给我，我在线等。", "请把文件发给我，我在线等。"),
             ("请在检查一遍代码", "请再检查一遍代码"),
-            ("请在核对一下数据", "请在核对一下数据"),
+            ("请在核对一下数据", "请再核对一下数据"),
             ("请把文件在发一遍，我刚才没收到", "请把文件再发一遍，我刚才没收到"),
             ("我在吃饭", "我在吃饭"),
             ("我在写代码", "我在写代码"),
@@ -750,6 +1358,25 @@ mod tests {
         let text = "我们打纳克萨玛斯，格鲁尔在祖阿曼，奥妮克希亚和玛拉顿开嗜血，经典旧世";
         let got = engine.correct_with_recent(text, Some(&glossary), &[], None).expect("correct");
         assert_eq!(got, text);
+    }
+
+    #[test]
+    fn candidate_pipeline_does_not_normalize_proper_names() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+        for text in [
+            "杜母和诺布多在伯拉勒斯",
+            "地渊孢林和奥妮克希亚",
+            "这个剧情和索蜡查有关",
+        ] {
+            let got = engine
+                .correct_with_candidates(text, Vec::new(), None, &[], None)
+                .expect("candidate correction");
+            assert_eq!(got, text);
+        }
     }
 
     #[test]

@@ -51,6 +51,11 @@
         </div>
       </header>
 
+      <div id="setupBanner" class="setup-banner" hidden>
+        <span id="setupBannerText">首次使用需要下载中文模型</span>
+        <button id="setupDownloadBtn" class="setup-banner-btn">去下载</button>
+      </div>
+
       <div id="mobileQrPop" class="qr-pop" hidden>
         <div class="qr-pop-head">
           <span class="qr-pop-title">手机麦克风</span>
@@ -67,7 +72,7 @@
 
       <div class="modebar" role="tablist" title="交互模式">
         <button class="seg-btn" data-mode="hold" role="tab">按住说话</button>
-        <button class="seg-btn" data-mode="continuous" role="tab">持续监听</button>
+        <button class="seg-btn" data-mode="continuous" role="tab">连续转写</button>
       </div>
 
       <section class="record-area">
@@ -79,9 +84,9 @@
           <kbd id="hotkeyHintKbd">Ctrl+Space</kbd>
           <span id="hotkeyHint">按住录音 · 松开转写</span>
           <span id="recTime" class="rec-time"></span>
-          <label id="listenToggle" class="listen-toggle" title="开启后，按住说话会收录电脑正在播放的声音（需要系统音频录制权限，macOS 14.2+ / Windows）">
+          <label id="listenToggle" class="listen-toggle" title="开启后，按住说话会录制电脑正在播放的声音，而不是麦克风（需要系统音频录制权限，macOS 14.2+ / Windows）">
             <input type="checkbox" id="listenOutput" />
-            <span class="listen-pill"><span class="listen-dot"></span><span>收听</span></span>
+            <span class="listen-pill"><span class="listen-dot"></span><span id="listenToggleText">录电脑声</span></span>
           </label>
         </div>
       </section>
@@ -94,6 +99,7 @@
         ></textarea>
         <div class="text-meta">
           <span id="sttMeta"></span>
+          <button id="traceBtn" class="trace-btn" type="button" disabled title="查看本次转写的纠错候选与选择明细">纠错流水线</button>
           <span id="charCount">0 字</span>
         </div>
       </section>
@@ -126,6 +132,33 @@
       <p id="status" class="status"></p>
       <p id="outputInfo" class="output-info"></p>
     </main>
+
+    <div id="traceModal" class="modal-overlay trace-overlay" hidden>
+      <section class="trace-card" aria-label="纠错流水明细">
+        <header class="trace-head">
+          <div>
+            <h2>纠错流水线</h2>
+            <p>最近一次转写的候选与最终选择</p>
+          </div>
+          <button id="traceClose" class="trace-close" type="button" title="关闭（Esc）">完成</button>
+        </header>
+        <div class="trace-body">
+          <section class="trace-summary">
+            <div class="trace-summary-block">
+              <span class="trace-summary-label">音转文原文</span>
+              <p id="traceAsr"></p>
+            </div>
+            <span class="trace-arrow" aria-hidden="true">→</span>
+            <div class="trace-summary-block">
+              <span class="trace-summary-label">修正后</span>
+              <p id="traceCorrected"></p>
+            </div>
+          </section>
+          <div id="traceStats" class="trace-stats"></div>
+          <div id="traceGroups" class="trace-groups"></div>
+        </div>
+      </section>
+    </div>
 
     <div id="settingsModal" class="modal-overlay settings-overlay" hidden>
       <div class="modal-card settings-card">
@@ -189,8 +222,8 @@
                 <div class="modal-section-title">快捷键</div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">录制键</span>
-                    <span class="setting-note">按住说话，松开后自动转成文字；持续监听时改为按一下开始、再按一下停止</span>
+                    <span class="setting-label">说话快捷键</span>
+                    <span class="setting-note">按住说话，松开后自动转成文字；连续转写时改为按一下开始、再按一下停止</span>
                   </div>
                   <div class="setting-control">
                     <kbd id="hotkey"></kbd>
@@ -200,7 +233,7 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">发送键</span>
+                    <span class="setting-label">发送语音键</span>
                     <span class="setting-note">按一下，把输入框里的文字用语音念出来，送进下面选好的虚拟声卡，让对方在通话里听到</span>
                   </div>
                   <div class="setting-control">
@@ -212,11 +245,11 @@
               </section>
 
               <section class="modal-section">
-                <div class="modal-section-title">转写</div>
+                <div class="modal-section-title">转写与纠错</div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">中文纠错</span>
-                    <span class="setting-note">只修正个别同音错别字和常见术语（如「因该」→「应该」、「双之哀伤」→「霜之哀伤」），不改写整句；仅中文转写生效</span>
+                    <span class="setting-label">基础纠错</span>
+                    <span class="setting-note">自动修正常见同音错字和术语，不改写整句；仅中文转写生效</span>
                   </div>
                   <label class="switch" title="转写后修正中文同音错别字">
                     <input type="checkbox" id="zhCorrect" />
@@ -225,40 +258,42 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">模型·纠错</span>
-                    <span class="setting-note">用本地中文语言模型结合上下文修正整句中的同音字（如「公圆」→「公园」、「视屏会议」→「视频会议」），只做同音替换、不改写内容；需先在「模型文件」中下载约 99MB 纠错模型，未安装时自动跳过</span>
+                    <span class="setting-label">整句纠错</span>
+                    <span class="setting-note">结合上下文修正同音错字，只换字、不改写句子；需下载约 99MB 模型，首次开启会自动下载</span>
                   </div>
-                  <label class="switch" title="使用语言模型做上下文同音纠错">
-                    <input type="checkbox" id="zhLmCorrect" />
-                    <span class="slider"></span>
-                  </label>
-                </div>
-                <div class="modal-subtitle">热词场景（可多选，首次开启自动下载词库）</div>
-                <div id="hotwordPackList"></div>
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">最近专名记忆</span>
-                    <span class="setting-note">本次运行内记住最近说过的、且已存在于启用词库中的专名，只用于候选排序，不记录任意 ASR 名词；切换热词包或关闭时自动清空，默认关闭</span>
+                  <div class="setting-control">
+                    <span id="zhLmModelStatus" class="model-state"></span>
+                    <label class="switch" title="使用语言模型做上下文同音纠错">
+                      <input type="checkbox" id="zhLmCorrect" />
+                      <span class="slider"></span>
+                    </label>
                   </div>
-                  <label class="switch" title="会话内最近专名优先">
-                    <input type="checkbox" id="recentHotwords" />
-                    <span class="slider"></span>
-                  </label>
                 </div>
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">清空最近专名</span>
-                    <span class="setting-note">立即清除本次运行已经记住的专名，不修改词库和自定义热词</span>
+                <details class="advanced-settings">
+                  <summary>热词与专名（可选）</summary>
+                  <div class="modal-subtitle">热词场景（可多选，首次开启自动下载词库）</div>
+                  <div id="hotwordPackList"></div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <span class="setting-label">最近专名记忆</span>
+                      <span class="setting-note">本次运行内记住最近说过的、且已存在于启用词库中的专名，只用于候选排序，不记录任意 ASR 名词；切换热词包或关闭时自动清空。点「清空」可立即清除已记住的专名，不修改词库和自定义热词</span>
+                    </div>
+                    <div class="setting-control">
+                      <button id="clearRecentHotwords" class="link-btn" type="button" title="清空本次运行已记住的专名">清空</button>
+                      <label class="switch" title="会话内最近专名优先">
+                        <input type="checkbox" id="recentHotwords" />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
                   </div>
-                  <button id="clearRecentHotwords" class="link-btn" type="button">清空</button>
-                </div>
-                <div class="hotword-custom">
-                  <div class="setting-info">
-                    <span class="setting-label">自定义热词</span>
-                    <span class="setting-note">每行一个，也支持用逗号、顿号分隔（最多 200 个）。少量词条会在 Whisper 引擎下作为引导词传给模型（建议控制在 10 个以内）；4 个汉字及以上的词条还会参与转写后的拼音纠错</span>
+                  <div class="hotword-custom">
+                    <div class="setting-info">
+                      <span class="setting-label">自定义热词</span>
+                      <span class="setting-note">每行一个，也支持用逗号、顿号分隔（最多 200 个）。少量词条会在 Whisper 引擎下作为引导词传给模型（建议控制在 10 个以内）；4 个汉字及以上的词条还会参与转写后的拼音纠错</span>
+                    </div>
+                    <textarea id="customHotwords" class="mini-input hotword-textarea" rows="3" placeholder="例如：&#10;霜之哀伤&#10;纳斯利亚堡"></textarea>
                   </div>
-                  <textarea id="customHotwords" class="mini-input hotword-textarea" rows="3" placeholder="例如：&#10;霜之哀伤&#10;纳斯利亚堡"></textarea>
-                </div>
+                </details>
               </section>
 
               <section class="modal-section">
@@ -286,14 +321,14 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">输出设备</span>
+                    <span class="setting-label">朗读播放设备</span>
                     <span class="setting-note">朗读和自动播放使用的输出设备；选「跟随系统默认」时跟着电脑「声音」设置里的默认输出设备走</span>
                   </div>
                   <select id="outputDevice" class="mini-select device-select" title="朗读使用的输出设备"></select>
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">发送输出设备</span>
+                    <span class="setting-label">发送到通话的设备</span>
                     <span class="setting-note">「发送」按钮和发送快捷键使用的输出设备，例如虚拟声卡（macOS：BlackHole 2ch，Windows：VB-Cable）或耳机通道；微信、会议软件里把麦克风选成同一个虚拟声卡即可直接发语音</span>
                   </div>
                   <select id="sendDevice" class="mini-select device-select" title="发送按钮使用的输出设备"></select>
@@ -338,32 +373,29 @@
             </div>
 
             <div class="settings-panel" data-panel="models" hidden>
-              <section class="modal-section">
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">转写引擎</span>
-                    <span class="setting-note">语音转文字使用的本地引擎。SenseVoice 中文识别更准、速度更快（约 228MB，需下载模型）；Whisper 可在下方选择 Medium / Large v3 Turbo 模型</span>
-                  </div>
-                  <div class="setting-control">
-                    <div class="engine-toggle" role="tablist" aria-label="转写引擎">
-                      <button class="stt-engine-btn" data-stt-engine="whisper" role="tab" aria-selected="true">Whisper</button>
-                      <button class="stt-engine-btn" data-stt-engine="sensevoice" role="tab" aria-selected="false">SenseVoice</button>
-                    </div>
-                  </div>
+              <section class="modal-section model-setup">
+                <div class="modal-section-title-row">
+                  <div class="modal-section-title">推荐中文方案</div>
+                  <span id="modelSetupBadge" class="model-badge">检查中</span>
                 </div>
-                <div class="setting-row">
-                  <div class="setting-info">
-                    <span class="setting-label">克隆引擎</span>
-                    <span class="setting-note">「我的音色」使用的克隆引擎。Qwen3-TTS 音质更像本人（约 1.5GB，支持显卡加速）；ZipVoice 体积小（约 170MB，用 CPU 即可）</span>
-                  </div>
-                  <div class="setting-control">
-                    <div class="engine-toggle" role="tablist" aria-label="克隆引擎">
-                      <button class="engine-btn" data-engine="qwen3" role="tab" aria-selected="true">Qwen3-TTS</button>
-                      <button class="engine-btn" data-engine="zipvoice" role="tab" aria-selected="false">ZipVoice</button>
-                    </div>
-                  </div>
+                <p class="modal-desc">
+                  默认使用 SenseVoice 转写 + Qwen3-TTS 克隆，ZipVoice 轻量克隆也会一起下载。首次使用点右侧按钮即可，之后可在下面切换。
+                </p>
+                <div class="modal-actions">
+                  <span id="modelSetupStatus" class="status"></span>
+                  <button id="downloadRecommendedBtn" class="btn primary">下载推荐模型</button>
                 </div>
+              </section>
 
+              <section class="modal-section">
+                <div class="modal-section-head">
+                  <div class="modal-section-title">模型与使用状态</div>
+                  <p class="modal-desc">
+                    每个任务同时只使用一个模型。「使用中」是正在用的；「已下载」可以切换；「未下载」点按钮即可下载并使用。带「推荐」的是默认中文方案。
+                  </p>
+                </div>
+                <div id="modelFileList" class="model-list model-file-list"></div>
+                <div class="modal-subtitle clone-tune-title">克隆参数（一般不用改）</div>
                 <div class="tune-group" data-engine-group="qwen3">
                   <div class="tune-row" title="控制音高和强弱变化，默认 0.90；1.00–1.15 更有顿挫感，过高可能不稳">
                     <div class="setting-info">
@@ -431,55 +463,51 @@
                     </div>
                   </div>
                 </div>
+                <div class="modal-actions model-actions">
+                  <span id="modelFileStatus" class="status"></span>
+                </div>
               </section>
 
               <section class="modal-section">
                 <div class="modal-section-head">
-                  <div class="modal-section-title">模型文件</div>
+                  <div class="modal-section-title">下载代理设置</div>
                   <p class="modal-desc">
-                    首次使用需下载模型。默认勾选当前转写引擎与克隆引擎所需的模型；Whisper 默认 Medium，可选 Large v3 Turbo（约 547MB），SenseVoice 为中文专用模型（约 228MB），装了可随时点「使用」切换；Piper 语音模型为可选项，不安装时使用系统语音（macOS / Windows）。
+                    模型下载慢或连不上时，可以填写本机代理端口；一般留空直连即可。
                   </p>
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
                     <span class="setting-label">代理端口</span>
-                    <span class="setting-note">模型下载通过本地 SOCKS5 代理 127.0.0.1:端口 连接；留空则不走代理，直接连接下载</span>
+                    <span class="setting-note">通过本机 SOCKS5 代理 127.0.0.1:端口 下载；留空则直接连接</span>
                   </div>
                   <div class="setting-control">
                     <input id="proxyPort" class="mini-input port-input" inputmode="numeric" maxlength="5" placeholder="留空直连" />
                   </div>
                 </div>
                 <p id="proxyStatus" class="status"></p>
-                <div id="modelFileList" class="model-list model-file-list"></div>
-                <div class="modal-actions model-actions">
-                  <span id="modelFileStatus" class="status"></span>
-                  <button id="downloadModelsBtn" class="btn primary">下载所选</button>
-                </div>
-              </section>
-
-              <section class="modal-section">
-                <div class="modal-section-head">
-                  <div class="modal-section-title">可选合成语音（Piper TTS）</div>
-                  <p class="modal-desc">
-                    当前默认使用系统 TTS（<span id="piperSummary">系统语音</span>）。也可下载或导入 Piper ONNX 模型，在顶部声音下拉框中选择。
-                  </p>
-                </div>
-                <div class="modal-subtitle">已安装的 Piper 模型</div>
-                <div id="installedList" class="model-list model-file-list"></div>
-                <div class="modal-actions modal-actions-left">
-                  <button id="importModelBtn" class="btn ghost">导入本地模型…</button>
-                </div>
-                <p id="modelStatus" class="status"></p>
               </section>
             </div>
 
             <div class="settings-panel" data-panel="clone" hidden>
-              <section class="modal-section">
+              <section class="modal-section model-setup">
                 <div class="modal-section-head">
                   <div class="modal-section-title">录制声音，创建音色</div>
                   <p id="corpusNote" class="modal-desc">
-                    录制电脑正在播放的声音，比如微信语音。点「开始录制」后播放要保存的语音，再点「停止并保存」。勾选多段录音可以合并创建成一个音色，总长建议 3–10 秒（最长 15 秒），对应的文字会自动识别。首次使用请允许「录制系统音频」权限（macOS 14.2 及以上）。
+                    分三步：① 点「开始录制」，播放要保存的语音（如微信语音）；② 再点「停止并保存」；③ 勾选录音，填名称后创建音色。可多段合并，总长建议 3–10 秒（最长 15 秒），文字会自动识别，创建前可以修改。首次使用请允许「录制系统音频」权限（macOS 14.2 及以上）。
                   </p>
+                </div>
+                <div class="setting-row clone-model-row">
+                  <div class="setting-info">
+                    <span class="setting-label">当前音色克隆模型</span>
+                    <span id="cloneModelDesc" class="setting-note">
+                      创建音色前，需要先下载当前使用的克隆模型。
+                    </span>
+                  </div>
+                  <div class="setting-control clone-model-control">
+                    <span id="cloneModelBadge" class="model-badge">检查中</span>
+                    <span id="cloneModelStatus" class="model-state"></span>
+                    <button id="cloneModelAction" class="btn primary">去下载</button>
+                  </div>
                 </div>
                 <div class="corpus-controls">
                   <button id="corpusRecordBtn" class="btn ghost">开始录制</button>
@@ -506,6 +534,13 @@
                 </div>
                 <div id="voiceProfileList" class="model-list voice-profile-list"></div>
                 <p id="voiceProfileStatus" class="status"></p>
+
+                <div class="modal-subtitle">可选合成语音（Piper）</div>
+                <p class="modal-desc">
+                  默认使用系统语音（<span id="piperSummary">系统语音</span>）。也可下载或导入 Piper 模型，在主界面顶部声音下拉框中选择。
+                </p>
+                <div id="installedList" class="model-list model-file-list"></div>
+                <p id="modelStatus" class="status"></p>
               </section>
             </div>
           </div>

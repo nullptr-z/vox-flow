@@ -2,8 +2,16 @@
 
 async function ensureHotwordPack(packId) {
   const id = `hotword:${packId}`;
-  const f = state.modelFiles.find((x) => x.id === id);
-  if (!f || f.installed) return true;
+  let f = state.modelFiles.find((x) => x.id === id);
+  if (!f && typeof loadModelFiles === "function") {
+    await loadModelFiles();
+    f = state.modelFiles.find((x) => x.id === id);
+  }
+  if (!f) {
+    setStatus("找不到热词包信息，请稍后重试", "error");
+    return false;
+  }
+  if (f.installed) return true;
   if (state.modelBusy) {
     setStatus("有模型正在下载，请稍后再开启热词", "busy");
     return false;
@@ -12,9 +20,10 @@ async function ensureHotwordPack(packId) {
   state.modelProgress = {};
   setStatus(`正在下载${f.label}…`, "busy");
   if (typeof renderModelFiles === "function") renderModelFiles();
+  if (typeof renderHotwordPacks === "function") renderHotwordPacks();
   try {
     await invoke("download_model_files", { ids: [id] });
-    setStatus(`${f.label}已下载`, "ok");
+    setStatus(`${f.label}已下载并开启`, "ok");
     return true;
   } catch (e) {
     setStatus(String(e), "error");
@@ -28,6 +37,7 @@ async function ensureHotwordPack(packId) {
 /* ---------- push-to-talk recording ---------- */
 
 async function startRecording() {
+  if (!openModelSetupIfNeeded()) return;
   if (state.busy || state.recording || state.starting) return;
   if (state.listening) return;
   if (state.settings.mode === "continuous") return;
@@ -42,7 +52,7 @@ async function startRecording() {
       setDot("rec");
       setStatus(
         state.settings.listen_output
-          ? "正在收听电脑声音… 松开完成转写"
+          ? "正在录制电脑声音… 松开完成转写"
           : "正在录音… 松开完成转写",
         "rec"
       );
@@ -111,16 +121,22 @@ function toggleRecording() {
 /* ---------- continuous listening ---------- */
 
 async function startContinuous() {
+  if (!openModelSetupIfNeeded()) return;
   if (state.busy || state.listening) return;
   try {
-    setStatus("正在启动持续监听…", "busy");
+    setStatus("正在启动连续转写…", "busy");
     await invoke("stop_audio");
     $("stopBtn").hidden = true;
     await invoke("start_continuous", { language: $("language").value });
     state.listening = true;
     startRecTimer();
     setDot("listening");
-    setStatus("持续监听中… 停顿后自动转写", "ok");
+    setStatus(
+      state.settings.listen_output
+        ? "连续转写中… 正在收录电脑播放的声音"
+        : "连续转写中… 停顿后自动转写",
+      "ok"
+    );
   } catch (e) {
     state.listening = false;
     setStatus(String(e), "error");
@@ -138,7 +154,7 @@ async function stopContinuous() {
     setStatus(String(e), "error");
   }
   setDot("");
-  setStatus("已停止持续监听");
+  setStatus("已停止连续转写");
   renderRecordButton();
 }
 
@@ -180,6 +196,9 @@ function onHotkeyUp() {
 async function handleTranscription(res, opts = {}) {
   const text = (res.text || "").trim();
   const area = $("text");
+  state.lastCorrection = (res && res.correction) || null;
+  updateTraceButton();
+  if ($("traceModal") && !$("traceModal").hidden) renderCorrectionTrace();
   if (opts.append) {
     const existing = area.value.trimEnd();
     area.value = existing ? `${existing}\n${text}` : text;
@@ -223,9 +242,178 @@ async function handleTranscription(res, opts = {}) {
   }
 }
 
+/* ---------- correction trace ---------- */
+
+const TRACE_SOURCE_LABELS = {
+  exact_typo: "固定错字",
+  hotword: "热词",
+  model: "整句模型",
+};
+
+const TRACE_KIND_LABELS = {
+  strict: "严格匹配",
+  common_relaxed: "常用词",
+  rare_relaxed: "稀有词",
+  custom: "自定义热词",
+};
+
+function traceElement(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function updateTraceButton() {
+  const btn = $("traceBtn");
+  if (btn) btn.disabled = !state.lastCorrection;
+}
+
+function traceCandidateMeta(candidate) {
+  const parts = [];
+  if (candidate.source === "hotword") {
+    parts.push(TRACE_KIND_LABELS[candidate.kind] || "热词候选");
+    if (candidate.general_vocabulary) parts.push("普通词包");
+    if (candidate.canonical) parts.push("词表首选");
+    if (candidate.exact_pinyin) parts.push("同音");
+    parts.push(`先验 ${candidate.prior_score}`);
+  } else if (candidate.source === "model") {
+    if (candidate.exact_pinyin) parts.push("同音");
+    if (candidate.context_supported) parts.push("上下文支持");
+  } else {
+    parts.push("固定规则");
+  }
+  if (candidate.source !== "exact_typo" && Number(candidate.model_gain)) {
+    const gain = Number(candidate.model_gain);
+    parts.push(`模型增益 ${gain >= 0 ? "+" : ""}${gain.toFixed(2)}`);
+  }
+  return parts.join(" · ");
+}
+
+function renderCorrectionTrace() {
+  const trace = state.lastCorrection;
+  const asr = $("traceAsr");
+  const corrected = $("traceCorrected");
+  const stats = $("traceStats");
+  const container = $("traceGroups");
+  if (!asr || !corrected || !stats || !container) return;
+
+  asr.textContent = trace ? trace.asr_text || "" : "";
+  corrected.textContent = trace ? trace.corrected_text || "" : "";
+  container.textContent = "";
+
+  const groups = trace && Array.isArray(trace.groups) ? trace.groups : [];
+  if (!trace) {
+    stats.textContent = "";
+    container.appendChild(traceElement("div", "trace-empty", "暂无纠错记录"));
+    return;
+  }
+  if (!groups.length) {
+    stats.textContent = "未产生替换候选";
+    container.appendChild(
+      traceElement(
+        "div",
+        "trace-empty",
+        trace.asr_text !== trace.corrected_text
+          ? "本次仅做了繁简或字符规范化，没有候选替换。"
+          : "本次转写无需纠错，原文与修正后一致。"
+      )
+    );
+    return;
+  }
+
+  const selectedCount = groups.filter((g) => g.selected).length;
+  const hotwordCount = groups.filter((g) =>
+    (g.candidates || []).some((c) => c.source === "hotword")
+  ).length;
+  const modelCount = groups.filter((g) =>
+    (g.candidates || []).some((c) => c.source === "model")
+  ).length;
+  stats.textContent = `${groups.length} 组候选 · 采用 ${selectedCount} 处修改 · 热词 ${hotwordCount} 组 · 整句模型 ${modelCount} 组`;
+
+  for (const group of groups) {
+    const details = traceElement("details", "trace-group");
+    details.open = Boolean(group.selected);
+    const summary = traceElement("summary");
+    summary.appendChild(
+      traceElement("span", "trace-group-original", group.original || "")
+    );
+    summary.appendChild(traceElement("span", "", "→"));
+    summary.appendChild(
+      traceElement(
+        "span",
+        group.selected ? "trace-group-selected" : "trace-meta",
+        group.selected || "未采用"
+      )
+    );
+    summary.appendChild(
+      traceElement(
+        "span",
+        "trace-group-count",
+        `${(group.candidates || []).length} 个候选`
+      )
+    );
+    details.appendChild(summary);
+
+    const body = traceElement("div", "trace-group-body");
+    for (const candidate of group.candidates || []) {
+      const row = traceElement(
+        "div",
+        "trace-candidate" + (candidate.selected ? " selected" : "")
+      );
+      row.appendChild(
+        traceElement(
+          "span",
+          "trace-candidate-text" + (candidate.selected ? " selected" : ""),
+          candidate.text
+        )
+      );
+      const source = traceElement(
+        "span",
+        "trace-badge" + (candidate.selected ? " selected" : ""),
+        TRACE_SOURCE_LABELS[candidate.source] || candidate.source
+      );
+      row.appendChild(source);
+      if (candidate.selected) {
+        row.appendChild(traceElement("span", "trace-badge selected", "已选中"));
+      }
+      row.appendChild(traceElement("span", "trace-meta", traceCandidateMeta(candidate)));
+      body.appendChild(row);
+    }
+    details.appendChild(body);
+    container.appendChild(details);
+  }
+}
+
+function setTraceWindow(open) {
+  if (!invoke) return Promise.resolve();
+  return invoke("set_correction_window", { open }).catch((e) => {
+    console.error("调整纠错窗口失败", e);
+  });
+}
+
+async function openTrace() {
+  if (!state.lastCorrection) return;
+  if ($("settingsModal") && !$("settingsModal").hidden) {
+    await closeSettings();
+  }
+  renderCorrectionTrace();
+  $("traceModal").hidden = false;
+  await setTraceWindow(true);
+}
+
+async function closeTrace() {
+  const modal = $("traceModal");
+  if (!modal) return;
+  modal.hidden = true;
+  await setTraceWindow(false);
+}
+
 async function doSynthesize(textOverride, opts = {}) {
   const text = (textOverride || $("text").value).trim();
   if (!text || state.synthesizing) return false;
+  const voice = $("voice").value || "";
+  if (voice.startsWith("clone:") && !openCloneModelSetupIfNeeded()) return false;
   state.synthesizing = true;
   state.sending = Boolean(opts.toMic);
   $("synthBtn").disabled = true;
@@ -288,6 +476,7 @@ async function doStop() {
 /* ---------- file import ---------- */
 
 async function transcribePath(path) {
+  if (!openModelSetupIfNeeded()) return;
   if (state.busy || state.recording || state.listening) return;
   const ext = (path.split(".").pop() || "").toLowerCase();
   if (!AUDIO_EXTS.includes(ext)) {
@@ -379,7 +568,12 @@ async function initEvents() {
     } else if (st === "idle") {
       if (!state.busy) {
         setDot("listening");
-        setStatus("持续监听中… 停顿后自动转写", "ok");
+        setStatus(
+          state.settings.listen_output
+            ? "连续转写中… 正在收录电脑播放的声音"
+            : "连续转写中… 停顿后自动转写",
+          "ok"
+        );
       }
     }
   });
@@ -438,7 +632,7 @@ async function setMode(mode) {
   if (ok) {
     setStatus(
       mode === "continuous"
-        ? "持续监听模式：按快捷键开始 / 停止监听"
+        ? "连续转写模式：按快捷键开始 / 停止转写"
         : "按住说话模式：按住快捷键录音，松开完成转写"
     );
   }
@@ -453,7 +647,15 @@ async function init() {
   initRecordButton();
   $("fileBtn").addEventListener("click", pickAndTranscribe);
   $("enrollBtn").addEventListener("click", enrollVoice);
-  $("settingsBtn").addEventListener("click", openSettings);
+  $("settingsBtn").addEventListener("click", () => openSettings());
+  if ($("traceBtn")) $("traceBtn").addEventListener("click", () => openTrace());
+  if ($("traceClose")) $("traceClose").addEventListener("click", () => closeTrace());
+  if ($("setupDownloadBtn")) {
+    $("setupDownloadBtn").addEventListener("click", () => openSettings("models"));
+  }
+  if ($("cloneModelAction")) {
+    $("cloneModelAction").addEventListener("click", () => switchSettingsTab("models"));
+  }
   $("settingsClose").addEventListener("click", closeSettings);
   $("settingsModal").addEventListener("click", (e) => {
     if (e.target === $("settingsModal")) closeSettings();
@@ -463,10 +665,15 @@ async function init() {
   });
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
+    if ($("traceModal") && !$("traceModal").hidden) {
+      closeTrace();
+      return;
+    }
     if (!$("settingsModal").hidden && !state.capturingHotkey) closeSettings();
   });
-  $("downloadModelsBtn").addEventListener("click", downloadSelectedModels);
-  $("importModelBtn").addEventListener("click", importModel);
+  if ($("downloadRecommendedBtn")) {
+    $("downloadRecommendedBtn").addEventListener("click", downloadSelectedModels);
+  }
   $("corpusRecordBtn").addEventListener("click", toggleCorpusRecording);
   $("corpusEnrollBtn").addEventListener("click", enrollFromCorpus);
   $("corpusOpenBtn").addEventListener("click", async () => {
@@ -513,7 +720,7 @@ async function init() {
   });
   $("hotkeyReset").addEventListener("click", async () => {
     const ok = await patchSettings({ hotkey: DEFAULT_HOTKEY });
-    if (ok) setStatus(`录制键已恢复为 ${prettyHotkey(DEFAULT_HOTKEY)}`, "ok");
+    if (ok) setStatus(`说话快捷键已恢复为 ${prettyHotkey(DEFAULT_HOTKEY)}`, "ok");
   });
   $("sendHotkeyEdit").addEventListener("click", () => {
     if (state.capturingHotkey === "send_hotkey") stopHotkeyCapture();
@@ -521,7 +728,7 @@ async function init() {
   });
   $("sendHotkeyReset").addEventListener("click", async () => {
     const ok = await patchSettings({ send_hotkey: "" });
-    if (ok) setStatus("已清除发送键", "ok");
+    if (ok) setStatus("已清除发送语音键", "ok");
   });
 
   $("autoCopy").addEventListener("change", (e) =>
@@ -533,9 +740,25 @@ async function init() {
     );
   }
   if ($("zhLmCorrect")) {
-    $("zhLmCorrect").addEventListener("change", (e) =>
-      patchSettings({ zh_lm_correct: e.target.checked })
-    );
+    $("zhLmCorrect").addEventListener("change", async (e) => {
+      const enabled = e.target.checked;
+      if (!enabled) {
+        await patchSettings({ zh_lm_correct: false });
+        return;
+      }
+      const model = state.modelFiles.find((f) => f.id === "zh_lm");
+      if (!model || !model.installed) {
+        e.target.checked = false;
+        setStatus("正在下载整句纠错模型…", "busy");
+        const ok = await downloadModelIds(["zh_lm"]);
+        if (!ok) {
+          setStatus("整句纠错模型下载失败，开关保持关闭", "error");
+          return;
+        }
+      }
+      await patchSettings({ zh_lm_correct: true });
+      setStatus("已开启整句纠错", "ok");
+    });
   }
   if ($("recentHotwords")) {
     $("recentHotwords").addEventListener("change", (e) =>
@@ -553,8 +776,11 @@ async function init() {
     });
   }
   if ($("listenOutput")) {
-    $("listenOutput").addEventListener("change", (e) => {
-      patchSettings({ listen_output: e.target.checked });
+    $("listenOutput").addEventListener("change", async (e) => {
+      const wasListening = state.listening;
+      if (wasListening) await stopContinuous();
+      const ok = await patchSettings({ listen_output: e.target.checked });
+      if (ok && wasListening) await startContinuous();
     });
   }
   if ($("hotwordPackList")) {
@@ -563,12 +789,19 @@ async function init() {
       if (!cb) return;
       const packId = cb.dataset.hotwordPack;
       const checked = cb.checked;
+      if (checked) {
+        const ok = await ensureHotwordPack(packId);
+        if (!ok) {
+          cb.checked = false;
+          return;
+        }
+      }
       const packs = new Set(state.settings.hotword_packs || []);
       if (checked) packs.add(packId);
       else packs.delete(packId);
       const ok = await patchSettings({ hotword_packs: [...packs] });
-      if (!ok) return;
-      if (checked) await ensureHotwordPack(packId);
+      if (!ok) cb.checked = !checked;
+      if (typeof renderHotwordPacks === "function") renderHotwordPacks();
     });
   }
   if ($("customHotwords")) {
@@ -656,32 +889,6 @@ async function init() {
     patchSettings({ input_device: e.target.value })
   );
   $("proxyPort").addEventListener("change", (e) => saveProxyPort(e.target.value));
-  document.querySelectorAll(".engine-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const engine = btn.dataset.engine;
-      if ((state.settings.clone_engine || "qwen3") === engine) return;
-      const ok = await patchSettings({ clone_engine: engine });
-      if (!ok) return;
-      // The required clone model changes with the engine: re-evaluate the
-      // model checklist and default selection, and refresh voice labels.
-      state.modelSelectionInitialized = false;
-      await Promise.all([loadModelFiles(), loadVoices()]);
-      setStatus(`克隆引擎已切换为 ${engine === "zipvoice" ? "ZipVoice" : "Qwen3-TTS"}`, "ok");
-    });
-  });
-  document.querySelectorAll(".stt-engine-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const engine = btn.dataset.sttEngine;
-      if ((state.settings.stt_engine || "whisper") === engine) return;
-      const ok = await patchSettings({ stt_engine: engine });
-      if (!ok) return;
-      // The required transcription model changes with the engine: re-evaluate
-      // the model checklist and default selection.
-      state.modelSelectionInitialized = false;
-      await loadModelFiles();
-      setStatus(`转写引擎已切换为 ${engine === "sensevoice" ? "SenseVoice" : "Whisper"}`, "ok");
-    });
-  });
   // Range sliders: update the value label while dragging, save immediately on
   // release (`change`) and also save on a short debounce while dragging so a
   // tuning change is persisted even if `change` is never delivered.
@@ -749,9 +956,11 @@ async function init() {
   wireRefTextModal();
   // If the webview reloaded while the settings view was open, shrink back.
   invoke("set_settings_window", { open: false }).catch(() => {});
+  invoke("set_correction_window", { open: false }).catch(() => {});
   await loadOutputDevices();
   renderSettings();
   updateCharCount();
+  updateTraceButton();
   loadVoices();
   await initEvents();
   await loadModelFiles();

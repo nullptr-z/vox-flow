@@ -153,7 +153,7 @@ impl MobileServer {
         let dir = ca_dir(&app)?;
         let (ca_cert_pem, ca_key_pem) = ensure_ca(&dir)?;
         let (leaf_cert_pem, leaf_key_pem) = issue_leaf(&ca_cert_pem, &ca_key_pem, ip)?;
-        let token = random_token()?;
+        let token = ensure_token(&dir)?;
 
         let origin = format!("https://{ip}:{HTTPS_PORT}");
         let ca_origin = format!("http://{ip}:{HTTP_PORT}");
@@ -548,6 +548,21 @@ fn random_token() -> Result<String, String> {
     let mut buf = [0u8; 16];
     getrandom::fill(&mut buf).map_err(|e| format!("生成访问码失败: {e}"))?;
     Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// 读取或生成持久访问码。扫码只是为了省去手输地址，无需过期；持久化后
+/// 服务开关、应用重启都不改变收音链接。
+fn ensure_token(dir: &Path) -> Result<String, String> {
+    let path = dir.join("token.txt");
+    if let Ok(saved) = std::fs::read_to_string(&path) {
+        let saved = saved.trim();
+        if saved.len() == 32 && saved.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(saved.to_string());
+        }
+    }
+    let token = random_token()?;
+    std::fs::write(&path, &token).map_err(|e| format!("保存访问码失败: {e}"))?;
+    Ok(token)
 }
 
 /// 本机局域网 IPv4 地址（通过 UDP 路由探测，不会真的发包）。

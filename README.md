@@ -20,7 +20,7 @@
   - 中文强制简体、中英混合保留英文
 - **导入音频**：点击右上角上传图标或直接把音频文件拖进窗口（wav/mp3/m4a/aiff/flac/ogg…）
 - **可编辑文本**：转写结果可手动修改后再朗读
-- **中文纠错与热词**：中文转写后先做确定性的同音错别字与术语修正（如「因该」→「应该」、「什幺」→「什么」），不改写整句，可在设置中关闭；还可在「模型文件」下载可选的「中文句子纠错模型」（chinese-roberta-wwm-ext int8，约 99MB，纯本地 CPU 推理），结合整句上下文修正同音字（如「公圆」→「公园」、「视屏会议」→「视频会议」、「发给经里」→「发给经理」），只做同音替换并要求词典成词与明显更高置信度，不会改写原意；可选开启「魔兽世界」热词场景：首次开启自动下载热词包（约 1.6MB，来自 MIT 许可的 WoW-MS-Lexicon，也可在「模型文件」中按需下载），热词包只用于转写后按拼音约束自动纠正术语（不再注入 `initial_prompt`，避免破坏断句和标点）；自定义热词中少量词条在 Whisper 引擎下仍会以自然句式写入 `initial_prompt` 引导识别；热词场景为可多选的勾选列表，也支持填写自定义热词（每行一个或逗号分隔，最多 200 个）；实验性的「最近专名记忆」默认关闭，开启后只在本次运行内记住精确命中启用词库的专名，按最近顺序参与候选排序，不收录任意 ASR 名词，切换词库或关闭时自动清空
+- **中文纠错与热词**：中文转写后先做确定性的同音错别字与术语修正（如「因该」→「应该」、「什幺」→「什么」），不改写整句，可在设置中关闭；还可在「模型文件」下载可选的「中文句子纠错模型」（chinese-roberta-wwm-ext int8，约 99MB，纯本地 CPU 推理），结合整句上下文修正同音字（如「公圆」→「公园」、「视屏会议」→「视频会议」、「发给经里」→「发给经理」），只做同音替换并要求词典成词与明显更高置信度，不会改写原意；可选开启「魔兽世界」或「网络梗词」热词场景：首次开启自动下载对应词包（魔兽世界约 1.6MB，来自 MIT 许可的 WoW-MS-Lexicon；网络梗词约 2.4MB，来自 `chinese-meme-dict`，作者 sky、楠，CC BY 4.0），也可在「模型文件」中按需下载。热词包只用于转写后按拼音约束生成候选，不再注入 `initial_prompt`，避免破坏断句和标点；普通网络词汇只生成严格同音候选，是否应用仍由整句上下文模型判断；自定义热词中少量词条在 Whisper 引擎下仍会以自然句式写入 `initial_prompt` 引导识别；热词场景为可多选的勾选列表，也支持填写自定义热词（每行一个或逗号分隔，最多 200 个）；实验性的「最近专名记忆」默认关闭，开启后只在本次运行内记住精确命中启用词库的专名，按最近顺序参与候选排序，不收录任意 ASR 名词，切换词库或关闭时自动清空
 - **我的音色（零样本语音克隆）**：点右上角「录入我的声音」选一段 3–15 秒清晰参考音频（自动裁掉首尾静音，录入前可校对参考文本；已录入的音色也可在设置里编辑参考文本）（或在设置里把多段收录的语料合并录入，建议总长 3–10 秒），**只做一次**：自动用当前转写引擎识别参考文本，并与参考音频（24kHz WAV）一起保存为音色档案（`voices/<id>.json` + `voices/<id>.wav`）；之后在声音下拉框「我的音色」里直接选用，任意文字都用该参考音色直接合成，无需再次克隆
   - 克隆引擎可在「设置 → 模型与语音 → 克隆引擎」切换：
     - **Qwen3-TTS（默认，高音质）**：1.7B Base Q4_K_M（GGML，约 1.5GB，Windows 走 Vulkan、macOS 走 Metal、无 GPU 自动回退 CPU）。使用 x-vector only 模式：录入时从参考音频提取 2048 维说话人向量缓存为 `voices/<id>.spk`，合成时不依赖参考文本，短参考/短句更稳定
@@ -64,10 +64,9 @@ desktop/
     ├── src/qwen3tts.rs    # Qwen3-TTS Base 零样本克隆（动态加载 qwentts.cpp 共享库，x-vector only）
     ├── third_party/qwentts/  # qwentts.cpp + ggml 子模块（build.rs 用 CMake 构建共享库）
     ├── src/resample.rs    # 音色克隆重采样
-    ├── src/Info.plist / Entitlements.plist  # macOS 权限说明
     └── ...
 models/                    # 本地开发模型目录（不入库，运行时可自动下载到应用数据目录；qwen3tts-lib 由 build.rs 生成）
-.github/workflows/build-installers.yml     # 构建 Windows NSIS 与 macOS 通用 DMG 并发布 Release
+.github/workflows/build-installers.yml     # 构建 Windows NSIS 安装包并发布 Release
 .github/workflows/build-qwen3tts-test.yml  # 手动触发：构建 Qwen3-TTS Windows 测试包（Vulkan CLI）
 release.sh                 # 全自动发布脚本（提交改动、升级版本、打 tag、推送）
 ```
@@ -87,7 +86,7 @@ npm run dev        # 或 npx tauri dev
 模型存放在应用数据目录（也可以在仓库 `models/` 下放置同名文件供开发使用，Qwen3-TTS 放在 `models/qwen3tts/`，SenseVoice 放在 `models/sensevoice/`）。
 `build.rs` 会用 CMake 构建 `third_party/qwentts` 共享库并复制到 `target/<profile>/qwen3tts-lib` 与 `models/qwen3tts-lib`（打包为 Tauri 资源）。
 
-本地打包 macOS 应用：`npx tauri build`（只构建当前架构；CI 会构建 universal 版）。
+发布流程只构建 Windows NSIS 安装包；macOS 仅用于本地开发，不再生成 DMG。
 
 ## 发版与安装包构建（GitHub Actions）
 
@@ -102,16 +101,14 @@ npm run dev        # 或 npx tauri dev
 脚本会自动检查 `node --check` 和 `cargo check --tests`（可用 `--skip-checks` 跳过），推送 `v*` tag 后 GitHub Actions 自动：
 
 - **Windows**：`windows-latest` 构建 NSIS 安装包（artifact `vox-flow-windows`，不含模型文件；首次使用在设置中下载）
-- **macOS**：`macos-latest` 构建 **universal（Apple Silicon + Intel）DMG**（artifact `vox-flow-macos`）
-- 两个构建都成功后，由 `publish-release` 任务统一创建/更新 GitHub Release 并上传安装包
+- 构建成功后，由 `publish-release` 任务创建/更新 GitHub Release 并上传安装包
 
 也可以在 Actions 里手动运行 **Build release installers**（`workflow_dispatch`）只构建并下载 artifact，不创建 Release。
 
 注意：
 
 - 目标机器是 Windows 10/11：WebView2 缺失时安装包会自动引导安装；中文语音使用系统自带 SAPI 语音（如 Microsoft Huihui），英文使用 David/Zira 等；未做代码签名时 SmartScreen 可能提示未知发布者，需要“更多信息 → 仍要运行”
-- macOS 安装包未做 Apple 代码签名和公证，首次打开可能需要在「应用程序」里右键 → 打开，或执行 `xattr -cr /Applications/vox-flow.app`
-- `models/` 在 `.gitignore` 中，不需要提交模型；`productName` 保持 `vox-flow` 时 DMG 文件名类似 `vox-flow_0.1.14_universal.dmg`
+- `models/` 在 `.gitignore` 中，不需要提交模型
 
 ## 模型与许可
 

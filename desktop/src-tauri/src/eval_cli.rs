@@ -5,7 +5,7 @@
 //!   --typo        词语纠错：内置固定错词表（EXACT_RULES）
 //!   --zh-correct  中文纠错：correct.rs 的术语拼音模糊匹配
 //!   --zh-lm       模型纠错：本地 RoBERTa 掩码语言模型（zh_lm.rs）
-//!   --hotwords    热词启用：加载 models/hotwords/*.txt 与 --glossary 指定的词库
+//!   --hotwords    热词启用：加载 models/hotwords/*.txt、*.json 与 --glossary 指定的词库
 //!   --recent-lru  按输入顺序维护会话内最近专名（只收集词库精确命中）
 //!
 //! Other flags:
@@ -177,6 +177,7 @@ pub fn run(args: &[String]) -> i32 {
 
     let glossary = if use_hotwords {
         let mut pack_terms: Vec<String> = Vec::new();
+        let mut general_terms: Vec<String> = Vec::new();
         for id in &pack_ids {
             let Some(pack) = crate::hotwords::pack(id) else {
                 eprintln!("hotwords: unknown pack id {id}");
@@ -184,7 +185,15 @@ pub fn run(args: &[String]) -> i32 {
             };
             match find_hotword_file(pack.file_name) {
                 Some(p) => match std::fs::read_to_string(&p) {
-                    Ok(t) => pack_terms.extend(crate::hotwords::parse_lexicon(&t)),
+                    Ok(t) => {
+                        let terms = crate::hotwords::parse_pack_lexicon(pack, &t);
+                        match pack.format {
+                            crate::hotwords::LexiconFormat::WowTsv => pack_terms.extend(terms),
+                            crate::hotwords::LexiconFormat::MemeJson => {
+                                general_terms.extend(terms)
+                            }
+                        }
+                    }
                     Err(e) => eprintln!("failed to read hotword file {}: {e}", p.display()),
                 },
                 None => eprintln!("hotwords: pack {id} lexicon {} not downloaded", pack.file_name),
@@ -198,16 +207,41 @@ pub fn run(args: &[String]) -> i32 {
                 let mut paths: Vec<PathBuf> = entries
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("txt"))
+                    .filter(|p| matches!(p.extension().and_then(|s| s.to_str()), Some("txt" | "json")))
                     .collect();
                 paths.sort();
                 for p in paths {
                     let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
-                    if !seen_names.insert(name) {
+                    if !seen_names.insert(name.clone()) {
                         continue;
                     }
                     match std::fs::read_to_string(&p) {
-                        Ok(t) => pack_terms.extend(crate::hotwords::parse_lexicon(&t)),
+                        Ok(t) => {
+                            let (format, terms) =
+                                if let Some(pack) = crate::hotwords::pack_for_file(&name) {
+                                    (
+                                        pack.format,
+                                        crate::hotwords::parse_pack_lexicon(pack, &t),
+                                    )
+                                } else {
+                                    let format = if p.extension().and_then(|s| s.to_str())
+                                        == Some("json")
+                                    {
+                                        crate::hotwords::LexiconFormat::MemeJson
+                                    } else {
+                                        crate::hotwords::LexiconFormat::WowTsv
+                                    };
+                                    (format, crate::hotwords::parse_lexicon_auto(&t))
+                                };
+                            match format {
+                                crate::hotwords::LexiconFormat::WowTsv => {
+                                    pack_terms.extend(terms)
+                                }
+                                crate::hotwords::LexiconFormat::MemeJson => {
+                                    general_terms.extend(terms)
+                                }
+                            }
+                        }
                         Err(e) => eprintln!("failed to read hotword file {}: {e}", p.display()),
                     }
                 }
@@ -219,10 +253,18 @@ pub fn run(args: &[String]) -> i32 {
         for f in &glossary_files {
             match std::fs::read_to_string(f) {
                 Ok(t) => {
-                    let before = pack_terms.len();
-                    pack_terms.extend(crate::hotwords::parse_lexicon(&t));
-                    if pack_terms.len() == before {
-                        push_terms(&t, &mut pack_terms);
+                    let general = f.extension().and_then(|s| s.to_str()) == Some("json")
+                        || t.trim_start().starts_with('{');
+                    let target = if general {
+                        &mut general_terms
+                    } else {
+                        &mut pack_terms
+                    };
+                    let parsed = crate::hotwords::parse_lexicon_auto(&t);
+                    if parsed.is_empty() {
+                        push_terms(&t, target);
+                    } else {
+                        target.extend(parsed);
                     }
                 }
                 Err(e) => {
@@ -231,11 +273,15 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
-        if pack_terms.is_empty() && custom_terms.is_empty() {
-            eprintln!("--hotwords: no hotword terms found (settings packs/custom, models/hotwords/*.txt or --glossary)");
+        if pack_terms.is_empty() && general_terms.is_empty() && custom_terms.is_empty() {
+            eprintln!("--hotwords: no hotword terms found (settings packs/custom, models/hotwords/*.txt/*.json or --glossary)");
             return 2;
         }
-        Some(Glossary::new_mixed(pack_terms, custom_terms))
+        Some(Glossary::new_mixed_with_general(
+            pack_terms,
+            general_terms,
+            custom_terms,
+        ))
     } else {
         None
     };
@@ -288,24 +334,25 @@ pub fn run(args: &[String]) -> i32 {
         } else {
             Vec::new()
         };
-        let mut text = input.clone();
-        if use_typo || use_zh_correct {
-            text = crate::correct::correct_zh_with_recent(
-                &text,
-                use_typo,
-                if use_zh_correct { glossary.as_ref() } else { None },
-                &recent,
-            );
-        }
-        if let Some(eng) = engine.as_mut() {
-            match eng.correct_with_recent(&text, glossary.as_ref(), &recent, None) {
-                Ok(fixed) => text = fixed,
-                Err(e) => {
-                    eprintln!("zh_lm failed on id {id}: {e}");
-                    return 1;
-                }
+        let candidate_glossary = if use_zh_correct || use_hotwords {
+            glossary.as_ref()
+        } else {
+            None
+        };
+        let text = match crate::correct::correct_with_model(
+            &input,
+            use_typo,
+            candidate_glossary,
+            &recent,
+            engine.as_mut(),
+            None,
+        ) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("correction failed on id {id}: {e}");
+                return 1;
             }
-        }
+        };
         if use_recent_lru {
             if let Some(g) = glossary.as_ref() {
                 recent_terms.observe_text(g, &input);
