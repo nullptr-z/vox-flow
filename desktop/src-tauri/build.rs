@@ -113,6 +113,10 @@ fn build_qwen3tts() {
     cfg.define("QWEN_SHARED", "ON");
     cfg.define("BUILD_SHARED_LIBS", "ON");
     if cfg!(target_os = "macos") {
+        // ggml-backend-reg.cpp uses std::filesystem, which macOS libc++ only
+        // exposes for deployment targets >= 10.15. Pin a modern target so the
+        // CMake build does not fall back to its 10.13 default.
+        cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", "11.0");
         cfg.define("GGML_METAL", "ON");
         cfg.define("GGML_METAL_EMBED_LIBRARY", "ON");
         // Resolve @rpath/libggml*.dylib relative to the directory holding libqwen.dylib.
