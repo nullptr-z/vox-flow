@@ -222,5 +222,42 @@ class DecisionMetricTests(unittest.TestCase):
         )
 
 
+class ExperimentConfigSnapshotTests(unittest.TestCase):
+    def test_snapshot_freezes_live_settings_and_disables_recent_lru(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "settings.json"
+            source.write_text(
+                json.dumps(
+                    {
+                        "zh_correct": True,
+                        "zh_lm_correct": True,
+                        "recent_hotwords": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with run_eval.snapshot_experiment_config(source) as (snapshot, disabled):
+                self.assertTrue(disabled)
+                self.assertNotEqual(snapshot, source)
+                self.assertFalse(
+                    json.loads(snapshot.read_text(encoding="utf-8"))["recent_hotwords"]
+                )
+                # Simulate the desktop app saving settings during a multi-run
+                # experiment; the experiment must keep its original snapshot.
+                source.write_text(
+                    json.dumps({"zh_correct": False, "zh_lm_correct": False}),
+                    encoding="utf-8",
+                )
+                frozen = json.loads(snapshot.read_text(encoding="utf-8"))
+                self.assertTrue(frozen["zh_correct"])
+                self.assertTrue(frozen["zh_lm_correct"])
+            self.assertFalse(snapshot.exists())
+
+    def test_snapshot_without_config_is_a_noop(self):
+        with run_eval.snapshot_experiment_config(None) as (snapshot, disabled):
+            self.assertIsNone(snapshot)
+            self.assertFalse(disabled)
+
+
 if __name__ == "__main__":
     unittest.main()

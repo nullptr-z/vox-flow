@@ -20,9 +20,10 @@ pub use crate::zipvoice::SR;
 /// Recommended/maximum reference clip length; long prompts slow inference and
 /// can make short target sentences fail duration estimation.
 const MIN_REFERENCE_SECS: f64 = 1.0;
-const MAX_REFERENCE_SECS: f64 = 15.0;
-const MAX_TOTAL_SECS: f64 = 15.0;
-const MIN_PROMPT_HINT: &str = "请选择 3–15 秒清晰的说话人声音";
+// Temporary local override for collecting long ASR review samples.
+const MAX_REFERENCE_SECS: f64 = 120.0;
+const MAX_TOTAL_SECS: f64 = 120.0;
+const MIN_PROMPT_HINT: &str = "请选择清晰的说话人声音（当前临时上限 120 秒）";
 const LEGACY_ERROR: &str =
     "该音色是旧版档案（不含参考音频），请重新录入音色以使用新的零样本克隆模型";
 

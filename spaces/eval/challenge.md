@@ -1,5 +1,5 @@
-`challenge.jsonl` 当前有 12 条人工复核样本：`multi_error_long` 6 条、
-`few_error_fixed` 2 条、`clean_long` 2 条、`proper_hotword_ambiguous` 2 条。
+`challenge.jsonl` 当前有 13 条人工复核样本：`multi_error_long` 6 条、
+`few_error_fixed` 3 条、`clean_long` 2 条、`proper_hotword_ambiguous` 2 条。
 它是独立于 `eval.jsonl` 的 JSONL 文件，不把现有 806 条复制过来充当挑战集。
 新增样本仍须来自真实记录并人工复核，不能填入推测样本。
 

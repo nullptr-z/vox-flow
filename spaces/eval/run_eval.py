@@ -578,23 +578,36 @@ def _settings_bool(path, key):
 
 
 @contextmanager
-def stateless_experiment_config(path):
-    """Disable recent-name state for the first determinism gate.
+def snapshot_experiment_config(path):
+    """Freeze the settings used by every stage-A subprocess.
 
-    The production setting is left untouched.  If it enables recent_hotwords,
-    the experiment runs against a temporary copy with that one field false.
+    The desktop app can save settings.json while a multi-process experiment is
+    running.  Reading the live file for each batch makes the determinism gate
+    compare different configurations (and can also change model/hotword stages
+    between the baseline and oracle runs).  Always evaluate a private snapshot
+    instead, and disable recent-name state in that snapshot only.
+
+    Returns ``(path, recent_state_disabled)``; the caller keeps the original
+    path for reporting.
     """
-    if path is None or not _settings_bool(path, "recent_hotwords"):
-        yield path, False
+    if path is None:
+        yield None, False
         return
-    settings = json.loads(Path(path).read_text(encoding="utf-8"))
-    settings["recent_hotwords"] = False
+    source = Path(path)
+    settings = json.loads(source.read_text(encoding="utf-8"))
+    state_disabled = bool(settings.get("recent_hotwords"))
+    if state_disabled:
+        settings["recent_hotwords"] = False
     with tempfile.TemporaryDirectory(prefix="vox-flow-eval-") as tmp:
         target = Path(tmp) / "settings.json"
         target.write_text(
             json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        yield target, True
+        yield target, state_disabled
+
+
+# Backward-compatible alias for callers that only need the old name.
+stateless_experiment_config = snapshot_experiment_config
 
 
 def print_experiment_report(report):
@@ -706,16 +719,17 @@ def run_experiment_command(args, rows, enabled, config_path):
     if only_determinism and not (use_oracle or use_context):
         use_oracle = False
         use_context = False
-    if (use_oracle or use_context) and not (
-        enabled.get("zh_lm") or _settings_bool(config_path, "zh_lm_correct")
-    ):
-        raise SystemExit(
-            "oracle/上下文实验需要模型：请加 --zh-lm，或使用启用 zh_lm_correct 的 --config"
-        )
     if args.recent_lru:
         raise SystemExit("阶段 A 确定性门禁要求关闭 --recent-lru")
 
-    with stateless_experiment_config(config_path) as (exp_config, state_disabled):
+    with snapshot_experiment_config(config_path) as (exp_config, state_disabled):
+        if (use_oracle or use_context) and not (
+            enabled.get("zh_lm") or _settings_bool(exp_config, "zh_lm_correct")
+        ):
+            raise SystemExit(
+                "oracle/上下文实验需要模型：请加 --zh-lm，或使用启用 zh_lm_correct 的 --config"
+            )
+
         def run_batch(batch_rows, request_fields=None):
             return run_pipeline(
                 args.bin,
