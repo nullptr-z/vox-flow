@@ -944,3 +944,99 @@ textarea::placeholder {
 .listen-toggle input:focus-visible + .listen-pill {
   box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
 }
+
+/* 待确认纠错：原文保留，候选需人工点选 */
+.review-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  border-radius: 10px;
+  background: rgba(217, 119, 6, 0.08);
+  color: var(--amber);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.review-bar[hidden] {
+  display: none;
+}
+
+.review-open {
+  flex-shrink: 0;
+  border: 1px solid rgba(217, 119, 6, 0.5);
+  border-radius: 999px;
+  padding: 2px 10px;
+  background: #fff;
+  color: var(--amber);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.trace-reviews {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 14px;
+}
+
+.trace-reviews:empty {
+  display: none;
+}
+
+.trace-review {
+  border: 1px solid rgba(217, 119, 6, 0.35);
+  border-radius: 12px;
+  background: rgba(217, 119, 6, 0.06);
+  padding: 12px 14px;
+}
+
+.trace-review-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+
+.trace-review-original {
+  font-weight: 700;
+}
+
+.trace-review-note {
+  color: var(--amber);
+  font-size: 11px;
+}
+
+.trace-review-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trace-review-candidate {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: #fff;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.trace-review-candidate:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.trace-group.needs-review {
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+.trace-group.needs-review summary {
+  background: rgba(217, 119, 6, 0.06);
+}

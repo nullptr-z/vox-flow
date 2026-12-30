@@ -185,6 +185,66 @@
   #transcript .error { color: var(--err); font-size: 13px; }
   #transcript .pending { color: var(--muted); font-size: 13px; }
 
+  .review-marker {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 1px 8px;
+    border: 1px solid #6b5322;
+    border-radius: 999px;
+    background: #271f10;
+    color: #ffd88a;
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.6;
+    vertical-align: 1px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .review-marker[hidden] { display: none; }
+  .review-panel {
+    margin: -4px 0 14px;
+    padding: 10px 12px;
+    border: 1px solid #5a4720;
+    border-radius: 12px;
+    background: #211a0e;
+  }
+  .review-panel[hidden] { display: none; }
+  .review-item + .review-item {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #3c321d;
+  }
+  .review-original {
+    color: #ffd88a;
+    font-size: 13px;
+    line-height: 1.6;
+    margin-bottom: 8px;
+    word-break: break-word;
+  }
+  .review-note {
+    color: var(--muted);
+    font-size: 12px;
+    margin-left: 6px;
+  }
+  .review-candidates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .review-candidate {
+    border: 1px solid #4a556d;
+    border-radius: 9px;
+    background: #1b2230;
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    padding: 5px 10px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .review-candidate:active { border-color: var(--accent); color: #cfe0ff; }
+  .review-candidate:disabled { opacity: 0.45; cursor: default; }
+
   .fatal {
     display: none;
     background: #2a1413;
@@ -305,12 +365,179 @@
 
   /* ---------- 文本显示 ---------- */
 
-  function appendTranscript(text) {
+  let reviewSeq = 0;
+
+  function textCharLength(text) {
+    return Array.from(text).length;
+  }
+
+  function sliceChars(text, start, end) {
+    return Array.from(text).slice(start, end).join("");
+  }
+
+  function normalizeReviews(raw, inserted, data) {
+    const source = Array.isArray(data.reviews) ? data.reviews : [];
+    const leading = Array.from(raw).length - Array.from(raw.trimStart()).length;
+    const max = textCharLength(inserted);
+    const reviews = [];
+    for (const item of source) {
+      if (!item || typeof item.original !== "string" || !item.original) continue;
+      const start = Number(item.start);
+      const end = Number(item.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) {
+        continue;
+      }
+      let range = {
+        start: Math.max(0, Math.min(max, start - leading)),
+        end: Math.max(0, Math.min(max, end - leading)),
+      };
+      if (sliceChars(inserted, range.start, range.end) !== item.original) {
+        const at = inserted.indexOf(item.original);
+        if (at < 0) continue;
+        const fallbackStart = textCharLength(inserted.slice(0, at));
+        range = {
+          start: fallbackStart,
+          end: fallbackStart + textCharLength(item.original),
+        };
+      }
+      reviews.push({
+        id: `mobile-review-${Date.now()}-${reviewSeq++}`,
+        start: range.start,
+        end: range.end,
+        original: item.original,
+        candidates: Array.isArray(item.candidates) ? item.candidates : [],
+      });
+    }
+    return reviews;
+  }
+
+  function renderReviewEntry(entry) {
+    const count = entry.reviews.length;
+    entry.textEl.textContent = entry.text;
+    entry.marker.hidden = count === 0 && !entry.flagged;
+    entry.marker.textContent = count > 1 ? `待确认 ${count}` : "待确认";
+    if (entry.marker.hidden || !entry.open) {
+      entry.panel.hidden = true;
+      return;
+    }
+
+    entry.panel.hidden = false;
+    entry.panel.textContent = "";
+    if (!count) {
+      const note = document.createElement("div");
+      note.className = "review-original";
+      note.textContent = "服务端标记了待确认，但未提供候选区间；原文已保留。";
+      entry.panel.appendChild(note);
+      return;
+    }
+
+    for (const review of entry.reviews) {
+      const item = document.createElement("div");
+      item.className = "review-item";
+      const current = sliceChars(entry.text, review.start, review.end);
+      const original = document.createElement("div");
+      original.className = "review-original";
+      original.appendChild(document.createTextNode(`原文：${review.original}`));
+      if (current !== review.original) {
+        const note = document.createElement("span");
+        note.className = "review-note";
+        note.textContent = "位置已变化，无法自动替换";
+        original.appendChild(note);
+      }
+      item.appendChild(original);
+
+      const candidates = document.createElement("div");
+      candidates.className = "review-candidates";
+      const seen = new Set();
+      for (const candidate of review.candidates) {
+        if (!candidate || !candidate.text || seen.has(candidate.text)) continue;
+        seen.add(candidate.text);
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "review-candidate";
+        button.textContent = candidate.text;
+        button.disabled = current !== review.original;
+        button.addEventListener("click", () => {
+          applyMobileReview(entry, review.id, candidate.text);
+        });
+        candidates.appendChild(button);
+      }
+      if (!seen.size) {
+        const note = document.createElement("span");
+        note.className = "review-note";
+        note.textContent = "暂无可用候选，继续保留原文";
+        candidates.appendChild(note);
+      }
+      item.appendChild(candidates);
+      entry.panel.appendChild(item);
+    }
+  }
+
+  function applyMobileReview(entry, reviewId, candidateText) {
+    const index = entry.reviews.findIndex((review) => review.id === reviewId);
+    if (index < 0) return;
+    const review = entry.reviews[index];
+    if (sliceChars(entry.text, review.start, review.end) !== review.original) {
+      renderReviewEntry(entry);
+      return;
+    }
+    entry.text =
+      sliceChars(entry.text, 0, review.start) +
+      candidateText +
+      sliceChars(entry.text, review.end, textCharLength(entry.text));
+    const delta = textCharLength(candidateText) - (review.end - review.start);
+    entry.reviews.splice(index, 1);
+    for (const other of entry.reviews) {
+      if (other.start >= review.end) {
+        other.start += delta;
+        other.end += delta;
+      }
+    }
+    if (!entry.reviews.length) entry.flagged = false;
+    renderReviewEntry(entry);
+  }
+
+  function appendTranscript(data) {
+    const payload = typeof data === "string" ? { text: data } : data || {};
+    const raw = String(payload.text || "");
+    const text = raw.trim();
+    if (!text) return;
     const placeholder = transcriptEl.querySelector(".placeholder");
     if (placeholder) placeholder.remove();
+
     const p = document.createElement("p");
-    p.textContent = text;
+    p.dataset.transcript = "1";
+    const textEl = document.createElement("span");
+    textEl.className = "transcript-text";
+    textEl.textContent = text;
+    const marker = document.createElement("button");
+    marker.type = "button";
+    marker.className = "review-marker";
+    marker.hidden = true;
+    p.appendChild(textEl);
+    p.appendChild(marker);
     transcriptEl.appendChild(p);
+
+    const panel = document.createElement("div");
+    panel.className = "review-panel";
+    panel.hidden = true;
+    transcriptEl.appendChild(panel);
+
+    const entry = {
+      text,
+      textEl,
+      marker,
+      panel,
+      open: false,
+      flagged: payload.needs_review === true,
+      reviews: normalizeReviews(raw, text, payload),
+    };
+    marker.addEventListener("click", () => {
+      entry.open = !entry.open;
+      renderReviewEntry(entry);
+    });
+    renderReviewEntry(entry);
+
     copyBtn.disabled = false;
     clearBtn.disabled = false;
     transcriptEl.scrollTop = transcriptEl.scrollHeight;
@@ -325,9 +552,12 @@
   }
 
   copyBtn.addEventListener("click", async () => {
-    const text = [...transcriptEl.querySelectorAll("p")]
-      .filter((p) => !p.classList.contains("error") && !p.classList.contains("placeholder"))
-      .map((p) => p.textContent)
+    const text = [...transcriptEl.querySelectorAll("p[data-transcript]")]
+      .map((p) => {
+        const el = p.querySelector(".transcript-text");
+        return el ? el.textContent : "";
+      })
+      .filter(Boolean)
       .join("\n");
     if (!text) return;
     try {
@@ -608,7 +838,7 @@
     if (!res.ok) {
       throw new Error((data && data.error) || `服务端返回 ${res.status}`);
     }
-    return data && data.text ? String(data.text).trim() : "";
+    return data || { text: "" };
   }
 
   function queueChunk(samples) {
@@ -616,8 +846,10 @@
     updateBusy();
     sendChain = sendChain.then(async () => {
       try {
-        const text = await transcribe(samples);
-        if (text) appendTranscript(text);
+        const data = await transcribe(samples);
+        if (data && data.text && String(data.text).trim()) {
+          appendTranscript(data);
+        }
       } catch (e) {
         appendError((e && e.message) || String(e));
       } finally {

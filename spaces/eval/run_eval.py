@@ -49,6 +49,23 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+from eval_metrics import (
+    target_for,
+    trace_decisions,
+    row_needs_review,
+    row_auto_correct,
+    candidate_texts,
+    gold_candidate_recalled,
+    candidate_drop_texts,
+    gold_candidate_dropped,
+    gold_in_lexicon,
+    gold_recall_status,
+    compact_trace,
+    compact_result,
+    compute_metrics,
+    print_decision_metrics,
+)
 REPO = HERE.parents[1]
 DEFAULT_BIN = REPO / "desktop" / "src-tauri" / "target" / "debug" / "vox-flow-desktop"
 STAGE_NAMES = (("typo", "词语纠错"), ("zh_correct", "中文纠错"), ("zh_lm", "模型纠错"), ("hotwords", "热词"))
@@ -107,6 +124,81 @@ def load_jsonl(p):
     return [json.loads(l) for l in Path(p).read_text(encoding="utf-8").splitlines() if l.strip()]
 
 
+PACK_FILES = {"wow": "wow.txt", "meme": "memes.json"}
+
+
+def parse_lexicon_terms(path):
+    """Read the same TSV/JSON term formats accepted by the eval CLI."""
+    terms = set()
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return terms
+    entries = []
+    if text.lstrip().startswith("{"):
+        try:
+            doc = json.loads(text)
+            entries = [entry.get("t", "") for entry in doc.get("entries", [])]
+        except (ValueError, AttributeError):
+            entries = []
+    if not entries:
+        entries = []
+        for line in text.splitlines():
+            parts = line.split("\t")
+            entries.append(parts[2] if len(parts) >= 3 else line)
+    for term in entries:
+        term = str(term).strip()
+        if 2 <= len(term) <= 10 and all("一" <= ch <= "鿿" for ch in term):
+            terms.add(term)
+    return terms
+
+
+def active_lexicon_terms(enabled, glossary, config_path):
+    """Terms available to the candidate generator for this exact eval run."""
+    custom = []
+    config_hotwords = False
+    settings = {}
+    if config_path:
+        try:
+            settings = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            settings = {}
+        custom = settings.get("custom_hotwords") or []
+        config_hotwords = bool(settings.get("hotword_packs") or custom)
+    hotwords_active = bool(enabled.get("hotwords") or config_hotwords)
+    if not hotwords_active:
+        return set()
+
+    paths = list(glossary or [])
+    if enabled.get("hotwords"):
+        # run_eval passes every downloaded file explicitly in this mode.
+        paths.extend(all_hotword_files())
+    elif config_path:
+        wanted = {
+            PACK_FILES[pack_id]
+            for pack_id in (settings.get("hotword_packs") or [])
+            if pack_id in PACK_FILES
+        }
+        for directory in hotword_dirs():
+            for name in wanted:
+                path = directory / name
+                if path.is_file():
+                    paths.append(path)
+    seen = set()
+    terms = set()
+    for path in paths:
+        key = str(Path(path).resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        terms.update(parse_lexicon_terms(path))
+    for term in custom:
+        term = str(term).strip()
+        if 2 <= len(term) <= 10 and all("一" <= ch <= "鿿" for ch in term):
+            terms.add(term)
+    return terms
+
+
 _DIGESTS = {}
 
 
@@ -137,7 +229,7 @@ def config_uses_hotwords(config_path):
         return False
 
 
-def cache_namespace(bin_path, enabled, config_path, glossary, zh_lm_dir):
+def cache_namespace(bin_path, enabled, config_path, glossary, zh_lm_dir, with_trace=False):
     model_dirs = [Path(zh_lm_dir)] if zh_lm_dir else [
         REPO / "models" / "zh-lm",
         Path.home() / "Library" / "Application Support" / "com.voxflow.desktop" / "models" / "zh-lm",
@@ -154,6 +246,7 @@ def cache_namespace(bin_path, enabled, config_path, glossary, zh_lm_dir):
         "version": 2,
         "bin": file_digest(bin_path),
         "enabled": {k: bool(enabled.get(k)) for k in sorted(enabled)},
+        "trace": bool(with_trace),
         "config": file_digest(config_path) if config_path else None,
         "glossary": sorted(
             (str(Path(g).resolve()), file_digest(g)) for g in glossary
@@ -194,10 +287,6 @@ def save_cache(path, entries):
         pass
 
 
-def target_for(r):
-    return r["corrected"] if r["expected"] == "A" else r["asr_raw"]
-
-
 def run_pipeline(
     bin_path,
     rows,
@@ -207,12 +296,14 @@ def run_pipeline(
     glossary=(),
     recent_lru=False,
     use_cache=True,
+    with_trace=True,
 ):
     """Run the built-in corrector over rows; return (results, stderr).
 
     A per-input cache avoids re-running the ONNX model when the binary, model,
     configuration and lexicons are unchanged. Stateful recent-name runs bypass
-    the cache because their output depends on input order.
+    the cache because their output depends on input order. Trace mode is the
+    default so recall and decision metrics do not depend on a second run.
     """
     cmd = [str(bin_path), "--eval-correct"]
     for key in STAGE_FLAGS:
@@ -224,6 +315,8 @@ def run_pipeline(
         cmd += ["--zh-lm-dir", str(zh_lm_dir)]
     if recent_lru:
         cmd.append("--recent-lru")
+    if with_trace:
+        cmd.append("--trace")
     extra_glossary = list(all_hotword_files()) if enabled.get("hotwords") else []
     actual_glossary = []
     seen = set()
@@ -239,7 +332,7 @@ def run_pipeline(
     entries = {}
     if use_cache and not recent_lru:
         namespace = cache_namespace(
-            bin_path, enabled, config_path, actual_glossary, zh_lm_dir
+            bin_path, enabled, config_path, actual_glossary, zh_lm_dir, with_trace
         )
         cache_path = cache_file(namespace)
         entries = load_cache(cache_path)
@@ -267,10 +360,19 @@ def run_pipeline(
         for line in proc.stdout.splitlines():
             if line.strip():
                 o = json.loads(line)
-                computed[o["id"]] = o["output"]
+                if with_trace:
+                    computed[o["id"]] = {
+                        "output": o["output"],
+                        "trace": o.get("trace"),
+                    }
+                else:
+                    computed[o["id"]] = o["output"]
         changed = False
         for r, key in pending:
-            out = computed.get(r["id"], r["asr_raw"])
+            out = computed.get(
+                r["id"],
+                {"output": r["asr_raw"], "trace": None} if with_trace else r["asr_raw"],
+            )
             outputs[r["id"]] = out
             entries[key] = out
             changed = True
@@ -282,36 +384,25 @@ def run_pipeline(
 
     results = []
     for r in rows:
-        out = outputs.get(r["id"], r["asr_raw"])
-        results.append({**r, "output": out, "target": target_for(r), "pass": out == target_for(r)})
+        value = outputs.get(r["id"])
+        if with_trace:
+            if not isinstance(value, dict):
+                value = {"output": value if value is not None else r["asr_raw"], "trace": None}
+            out = value["output"]
+            trace = value.get("trace")
+        else:
+            out = value if value is not None else r["asr_raw"]
+            trace = None
+        results.append(
+            {
+                **r,
+                "output": out,
+                "target": target_for(r),
+                "pass": out == target_for(r),
+                "trace": trace,
+            }
+        )
     return results, stderr
-
-
-def compute_metrics(rows):
-    exp_a = [r for r in rows if r["expected"] == "A"]
-    exp_c = [r for r in rows if r["expected"] == "C"]
-    a_ok = sum(1 for r in exp_a if r["output"] == r["corrected"])
-    c_ok = sum(1 for r in exp_c if r["output"] == r["asr_raw"])
-    a_fixed = [r for r in exp_a if r["asr_raw"] != r["corrected"]]
-    a_fix_ok = sum(1 for r in a_fixed if r["output"] == r["corrected"])
-    a_noop = [r for r in exp_a if r["asr_raw"] == r["corrected"]]
-    a_false_edit = sum(1 for r in a_noop if r["output"] != r["corrected"])
-    c_false_edit = len(exp_c) - c_ok
-    return {
-        "a_ok": a_ok,
-        "a_total": len(exp_a),
-        "a_rate": a_ok / len(exp_a) if exp_a else None,
-        "a_fix_ok": a_fix_ok,
-        "a_fix_total": len(a_fixed),
-        "a_false_edit": a_false_edit,
-        "a_noop_total": len(a_noop),
-        "a_noop_kept": len(a_noop) - a_false_edit,
-        "c_ok": c_ok,
-        "c_total": len(exp_c),
-        "c_rate": c_ok / len(exp_c) if exp_c else None,
-        "c_false_edit": c_false_edit,
-        "changed": sum(1 for r in rows if r["output"] != r["asr_raw"]),
-    }
 
 
 def matrix_score(m):
@@ -433,13 +524,14 @@ def select_quick(rows, prev_rows, per_tier, seed):
     a_fix = [r for r in rows if r["expected"] == "A" and r["asr_raw"] != r["corrected"]]
     a_noop = [r for r in rows if r["expected"] == "A" and r["asr_raw"] == r["corrected"]]
     c_rows = [r for r in rows if r["expected"] == "C"]
+    b_rows = [r for r in rows if r["expected"] == "B"]
     sampled = stratified_sample(a_fix, per_tier, seed) + stratified_sample(
         a_noop, per_tier, seed + 1
     )
-    selected = {r["id"]: r for r in changed + c_rows + sampled}
+    selected = {r["id"]: r for r in changed + c_rows + b_rows + sampled}
     out = sorted(selected.values(), key=lambda r: r["id"])
     print(
-        f"quick: 新增/修改 {len(changed)} + C 档 {len(c_rows)} "
+        f"quick: 新增/修改 {len(changed)} + B 档 {len(b_rows)} + C 档 {len(c_rows)} "
         f"+ A-fix/A-noop 各抽样至多 {per_tier}，共 {len(out)} 条"
         f"（基线 {len(prev_rows) if prev_rows else 0} 条；仅用于迭代，不能代替 --gate）"
     )
@@ -656,7 +748,7 @@ def run_matrix(args, rows):
             "metrics": entry["metrics"],
             "conclusion": entry["concl"],
             "fail_ids": [r["id"] for r in entry["results"] if not r["pass"]],
-            "rows": entry["results"],
+            "rows": [compact_result(r) for r in entry["results"]],
         }
         for entry in entries
     ]
@@ -719,6 +811,11 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--show", type=int, default=30, help="最多打印多少条失败样本")
     ap.add_argument(
+        "--trace-out",
+        type=Path,
+        help="把本次运行的完整候选证据与三态决策写入指定 JSON 文件（默认不写）",
+    )
+    ap.add_argument(
         "--gate",
         action="store_true",
         help="完整评测发布门禁：A-fix≥95%%、A-noop≥99%%、C不误改≥99%%、净退化=0",
@@ -770,12 +867,19 @@ def main():
 
     # 子集跑时保留上次未覆盖的其他条目；不要拿子集结果覆盖完整基线。
     merged = sorted(results, key=lambda r: r["id"])
+    if args.trace_out:
+        args.trace_out.write_text(
+            json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"完整候选证据已写入 {args.trace_out}")
     if len(results) == len(full_rows):
-        args.results.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        saved = [compact_result(r) for r in merged]
+        args.results.write_text(json.dumps(saved, ensure_ascii=False, indent=2), encoding="utf-8")
     else:
         print("子集结果未写入 results.json（避免覆盖完整基线）；需要时用 --results 指定文件")
 
-    m = compute_metrics(results)
+    lexicon_terms = active_lexicon_terms(enabled, args.glossary, config_path)
+    m = compute_metrics(results, lexicon_terms)
     stages = [name for k, name in STAGE_NAMES if enabled[k]]
     if config_path is not None:
         print(f"config={config_path} stages=按软件设置" + (f" + {','.join(stages)}" if stages else ""))
@@ -785,6 +889,7 @@ def main():
     print(f"  其中 asr_raw != corrected 的净修正: {m['a_fix_ok']}/{m['a_fix_total']}；A 档误改: {m['a_false_edit']}")
     print(f"C 档不误改率:   {m['c_ok']}/{m['c_total']} = {m['c_rate']:.1%}" if m["c_rate"] is not None else "C 档: n/a")
     print(f"发生改动的条数: {m['changed']}/{len(results)}")
+    print_decision_metrics(m, show_ids=bool(args.show))
 
     regress = []
     if prev_rows:

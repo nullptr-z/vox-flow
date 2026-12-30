@@ -44,6 +44,8 @@ const state = {
   listening: false,
   outputPath: null,
   lastCorrection: null,
+  // Character offsets into the textarea. Kept across continuous appends.
+  pendingReviews: [],
   recTimer: null,
   recStart: 0,
   held: false,

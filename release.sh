@@ -159,13 +159,15 @@ elif [ "$SKIP_CHECKS" -eq 0 ]; then
   echo "[dry-run] 跳过本地检查"
 fi
 
+ATTRIBUTION="Co-Authored-By: Ergo <ergo@localhost>"
+
 if [ -n "$(git status --porcelain)" ]; then
   COMMIT_MSG="${MESSAGE:-Prepare $TAG}"
   step "检测到未提交改动，将自动提交为: $COMMIT_MSG"
   git status --short
   if [ "$DRY_RUN" -eq 0 ]; then
     git add -A
-    git commit -m "$COMMIT_MSG"
+    git commit -m "$COMMIT_MSG" -m "$ATTRIBUTION"
   fi
 else
   step "工作区干净，无需额外提交"
@@ -211,7 +213,7 @@ fi
 
 step "提交并打标签 $TAG"
 run git add desktop/package.json desktop/package-lock.json desktop/src-tauri/Cargo.toml desktop/src-tauri/Cargo.lock desktop/src-tauri/tauri.conf.json
-run git commit -m "Release $TAG"
+run git commit -m "Release $TAG" -m "$ATTRIBUTION"
 run git tag "$TAG"
 
 step "推送到 origin"

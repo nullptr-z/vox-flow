@@ -22,6 +22,8 @@
 //!
 //! Input lines:  {"id": 1, "asr_raw": "..."}
 //! Output lines: {"id": 1, "input": "...", "output": "..."}
+//! With --trace, each line also contains the full correction trace, including
+//! per-candidate evidence and the three-way decision.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -31,9 +33,7 @@ use crate::zh_lm::Engine;
 
 /// Candidate hotword lexicon directories (repo checkout + app data dir).
 fn hotword_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = vec![
-        crate::state::repo_root().join("models").join("hotwords"),
-    ];
+    let mut dirs: Vec<PathBuf> = vec![crate::state::repo_root().join("models").join("hotwords")];
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         dirs.push(
@@ -95,6 +95,7 @@ pub fn run(args: &[String]) -> i32 {
     let mut flag_zh_lm = false;
     let mut flag_hotwords = false;
     let mut use_recent_lru = false;
+    let mut use_trace = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -105,6 +106,7 @@ pub fn run(args: &[String]) -> i32 {
             "--zh-lm" | "--model-correct" => flag_zh_lm = true,
             "--hotwords" => flag_hotwords = true,
             "--recent-lru" => use_recent_lru = true,
+            "--trace" => use_trace = true,
             "--config" => {
                 i += 1;
                 match args.get(i) {
@@ -189,29 +191,38 @@ pub fn run(args: &[String]) -> i32 {
                         let terms = crate::hotwords::parse_pack_lexicon(pack, &t);
                         match pack.format {
                             crate::hotwords::LexiconFormat::WowTsv => pack_terms.extend(terms),
-                            crate::hotwords::LexiconFormat::MemeJson => {
-                                general_terms.extend(terms)
-                            }
+                            crate::hotwords::LexiconFormat::MemeJson => general_terms.extend(terms),
                         }
                     }
                     Err(e) => eprintln!("failed to read hotword file {}: {e}", p.display()),
                 },
-                None => eprintln!("hotwords: pack {id} lexicon {} not downloaded", pack.file_name),
+                None => eprintln!(
+                    "hotwords: pack {id} lexicon {} not downloaded",
+                    pack.file_name
+                ),
             }
         }
         // `--hotwords` alone (no config packs): load every downloaded lexicon.
         if pack_ids.is_empty() {
             let mut seen_names: std::collections::HashSet<String> = Default::default();
             for dir in hotword_dirs() {
-                let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
                 let mut paths: Vec<PathBuf> = entries
                     .flatten()
                     .map(|e| e.path())
-                    .filter(|p| matches!(p.extension().and_then(|s| s.to_str()), Some("txt" | "json")))
+                    .filter(|p| {
+                        matches!(p.extension().and_then(|s| s.to_str()), Some("txt" | "json"))
+                    })
                     .collect();
                 paths.sort();
                 for p in paths {
-                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                    let name = p
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_string();
                     if !seen_names.insert(name.clone()) {
                         continue;
                     }
@@ -219,14 +230,10 @@ pub fn run(args: &[String]) -> i32 {
                         Ok(t) => {
                             let (format, terms) =
                                 if let Some(pack) = crate::hotwords::pack_for_file(&name) {
-                                    (
-                                        pack.format,
-                                        crate::hotwords::parse_pack_lexicon(pack, &t),
-                                    )
+                                    (pack.format, crate::hotwords::parse_pack_lexicon(pack, &t))
                                 } else {
-                                    let format = if p.extension().and_then(|s| s.to_str())
-                                        == Some("json")
-                                    {
+                                    let format =
+                                        if p.extension().and_then(|s| s.to_str()) == Some("json") {
                                         crate::hotwords::LexiconFormat::MemeJson
                                     } else {
                                         crate::hotwords::LexiconFormat::WowTsv
@@ -234,9 +241,7 @@ pub fn run(args: &[String]) -> i32 {
                                     (format, crate::hotwords::parse_lexicon_auto(&t))
                                 };
                             match format {
-                                crate::hotwords::LexiconFormat::WowTsv => {
-                                    pack_terms.extend(terms)
-                                }
+                                crate::hotwords::LexiconFormat::WowTsv => pack_terms.extend(terms),
                                 crate::hotwords::LexiconFormat::MemeJson => {
                                     general_terms.extend(terms)
                                 }
@@ -339,6 +344,24 @@ pub fn run(args: &[String]) -> i32 {
         } else {
             None
         };
+        let (text, trace) = if use_trace {
+            let trace = match crate::correct::correct_with_model_traced(
+                &input,
+                &input,
+                use_typo,
+                candidate_glossary,
+                &recent,
+                engine.as_mut(),
+                None,
+            ) {
+                Ok(trace) => trace,
+                Err(e) => {
+                    eprintln!("correction failed on id {id}: {e}");
+                    return 1;
+                }
+            };
+            (trace.corrected_text.clone(), Some(trace))
+        } else {
         let text = match crate::correct::correct_with_model(
             &input,
             use_typo,
@@ -353,13 +376,18 @@ pub fn run(args: &[String]) -> i32 {
                 return 1;
             }
         };
+            (text, None)
+        };
         if use_recent_lru {
             if let Some(g) = glossary.as_ref() {
                 recent_terms.observe_text(g, &input);
             }
         }
 
-        let out = serde_json::json!({ "id": id, "input": input, "output": text });
+        let mut out = serde_json::json!({ "id": id, "input": input, "output": text });
+        if let Some(trace) = trace {
+            out["trace"] = serde_json::to_value(trace).unwrap_or(serde_json::Value::Null);
+        }
         if let Err(e) = writeln!(stdout, "{out}") {
             eprintln!("stdout write error: {e}");
             return 1;

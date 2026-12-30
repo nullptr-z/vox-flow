@@ -254,8 +254,8 @@ impl MobileServer {
 
 fn bind_listener(port: u16) -> Result<TcpListener, String> {
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    let listener = TcpListener::bind(addr)
-        .map_err(|e| format!("端口 {port} 被占用或无法监听: {e}"))?;
+    let listener =
+        TcpListener::bind(addr).map_err(|e| format!("端口 {port} 被占用或无法监听: {e}"))?;
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("设置端口 {port} 非阻塞失败: {e}"))?;
@@ -324,7 +324,10 @@ async fn transcribe_handler(
     body: Bytes,
 ) -> Response {
     if !authorized(&ctx, &headers) {
-        return error_response(StatusCode::UNAUTHORIZED, "访问码无效，请使用电脑上显示的完整地址");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "访问码无效，请使用电脑上显示的完整地址",
+        );
     }
     let rate = query.rate.unwrap_or(48_000).clamp(8_000, 96_000);
     let samples = match pcm16_to_f32(&body) {
@@ -339,7 +342,8 @@ async fn transcribe_handler(
     let app = ctx.app.clone();
     let lock = ctx.transcribe_lock.clone();
     let started = Instant::now();
-    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+    let result =
+        tokio::task::spawn_blocking(move || -> Result<crate::stt::Transcription, String> {
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         let state = app.state::<AppState>();
         let language = state
@@ -347,17 +351,50 @@ async fn transcribe_handler(
             .lock()
             .map(|s| s.language.clone())
             .unwrap_or_else(|_| "zh".to_string());
-        let out = transcribe_cached(&app, &state, &samples, rate, &language, duration)?;
-        Ok(out.text)
+            transcribe_cached(&app, &state, &samples, rate, &language, duration)
     })
     .await;
 
     match result {
-        Ok(Ok(text)) => Json(serde_json::json!({
-            "text": text,
+        Ok(Ok(transcription)) => {
+            let needs_review = transcription
+                .correction
+                .as_ref()
+                .map_or(false, |trace| trace.needs_review());
+            let reviews: Vec<serde_json::Value> = transcription
+                .correction
+                .as_ref()
+                .map(|trace| {
+                    trace
+                        .decisions
+                        .iter()
+                        .filter(|d| d.decision == crate::correct::DecisionKind::NeedsReview)
+                        .map(|d| {
+                            serde_json::json!({
+                                "start": d.display_start,
+                                "end": d.display_end,
+                                "original": d.original,
+                                "candidates": d
+                                    .candidates
+                                    .iter()
+                                    .map(|c| serde_json::json!({
+                                        "text": c.text,
+                                        "source": c.source,
+                                    }))
+                                    .collect::<Vec<_>>(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Json(serde_json::json!({
+                "text": transcription.text,
             "ms": started.elapsed().as_millis() as u64,
+                "needs_review": needs_review,
+                "reviews": reviews,
         }))
-        .into_response(),
+            .into_response()
+        }
         Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
         Err(e) => error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -390,7 +427,10 @@ async fn monitor_start(
     headers: HeaderMap,
 ) -> Response {
     if !authorized(&ctx, &headers) {
-        return error_response(StatusCode::UNAUTHORIZED, "访问码无效，请使用电脑上显示的完整地址");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "访问码无效，请使用电脑上显示的完整地址",
+        );
     }
     let rate = query.rate.unwrap_or(48_000).clamp(8_000, 96_000);
     let device = ctx
@@ -432,13 +472,12 @@ async fn monitor_start(
     }
 }
 
-async fn monitor_audio(
-    State(ctx): State<Arc<Ctx>>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
+async fn monitor_audio(State(ctx): State<Arc<Ctx>>, headers: HeaderMap, body: Bytes) -> Response {
     if !authorized(&ctx, &headers) {
-        return error_response(StatusCode::UNAUTHORIZED, "访问码无效，请使用电脑上显示的完整地址");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "访问码无效，请使用电脑上显示的完整地址",
+        );
     }
     let samples = match pcm16_to_f32(&body) {
         Ok(s) => s,
@@ -455,7 +494,10 @@ async fn monitor_audio(
 
 async fn monitor_stop(State(ctx): State<Arc<Ctx>>, headers: HeaderMap) -> Response {
     if !authorized(&ctx, &headers) {
-        return error_response(StatusCode::UNAUTHORIZED, "访问码无效，请使用电脑上显示的完整地址");
+        return error_response(
+            StatusCode::UNAUTHORIZED,
+            "访问码无效，请使用电脑上显示的完整地址",
+        );
     }
     let old = ctx.monitor.lock().ok().and_then(|mut guard| guard.take());
     let _ = tokio::task::spawn_blocking(move || drop(old)).await;

@@ -193,19 +193,132 @@ function onHotkeyUp() {
 
 /* ---------- transcription result handling ---------- */
 
+let reviewSeq = 0;
+
+// Rust reports character (Unicode scalar) offsets. JavaScript strings use
+// UTF-16 code units, so convert before slicing the textarea.
+function textCharLength(text) {
+  return Array.from(text).length;
+}
+
+function sliceChars(text, start, end) {
+  return Array.from(text).slice(start, end).join("");
+}
+
+function charToCodeUnit(text, charIndex) {
+  if (charIndex <= 0) return 0;
+  let chars = 0;
+  for (let i = 0; i < text.length; ) {
+    if (chars === charIndex) return i;
+    const cp = text.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    chars += 1;
+  }
+  return text.length;
+}
+
+function mapReviewRange(trace, inserted, decision) {
+  const canonical = (trace && trace.corrected_text) || "";
+  const start = Number(decision.display_start);
+  const end = Number(decision.display_end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) {
+    return null;
+  }
+
+  let range = null;
+  if (canonical === inserted) {
+    range = { start, end };
+  } else if (canonical.trim() === inserted) {
+    const canonicalChars = Array.from(canonical);
+    const leading = canonicalChars.length - Array.from(canonical.trimStart()).length;
+    const max = textCharLength(inserted);
+    range = {
+      start: Math.max(0, Math.min(max, start - leading)),
+      end: Math.max(0, Math.min(max, end - leading)),
+    };
+  }
+
+  if (range && sliceChars(inserted, range.start, range.end) === decision.original) {
+    return range;
+  }
+
+  // Defensive fallback for a trimmed/normalized display string. Never guess
+  // a range that does not contain the exact original text.
+  const fallbackAt = inserted.indexOf(decision.original);
+  if (fallbackAt >= 0) {
+    const fallbackStart = textCharLength(inserted.slice(0, fallbackAt));
+    return {
+      start: fallbackStart,
+      end: fallbackStart + textCharLength(decision.original),
+    };
+  }
+  return null;
+}
+
+function reviewsForTranscription(res, baseChar, inserted) {
+  const trace = res && res.correction;
+  if (!trace || !Array.isArray(trace.decisions)) return [];
+  const reviews = [];
+  for (const decision of trace.decisions) {
+    if (decision.decision !== "needs_review") continue;
+    const range = mapReviewRange(trace, inserted, decision);
+    if (!range) {
+      console.warn("无法定位待确认区间", decision);
+      continue;
+    }
+    reviews.push({
+      id: `review-${Date.now()}-${reviewSeq++}`,
+      start: baseChar + range.start,
+      end: baseChar + range.end,
+      original: String(decision.original || ""),
+      candidates: Array.isArray(decision.candidates) ? decision.candidates : [],
+      sourceStart: decision.start,
+      sourceEnd: decision.end,
+      trace,
+    });
+  }
+  return reviews;
+}
+
+function renderReviewUi() {
+  const bar = $("reviewBar");
+  if (!bar) return;
+  const count = state.pendingReviews.length;
+  bar.hidden = count === 0;
+  const open = $("reviewOpen");
+  if (open) open.textContent = count > 1 ? `待确认 ${count}` : "待确认";
+  updateTraceButton();
+}
+
+// Arbitrary manual edits invalidate the stored review ranges. Programmatic
+// appends and candidate replacement do not fire the textarea `input` event.
+function clearPendingReviewsForManualEdit() {
+  if (!state.pendingReviews.length) return;
+  state.pendingReviews = [];
+  renderReviewUi();
+  if ($("traceModal") && !$("traceModal").hidden) renderCorrectionTrace();
+}
+
 async function handleTranscription(res, opts = {}) {
-  const text = (res.text || "").trim();
+  const rawText = (res && res.text) || "";
+  const text = rawText.trim();
   const area = $("text");
   state.lastCorrection = (res && res.correction) || null;
-  updateTraceButton();
-  if ($("traceModal") && !$("traceModal").hidden) renderCorrectionTrace();
+
   if (opts.append) {
     const existing = area.value.trimEnd();
+    const baseChar = textCharLength(existing) + (existing ? 1 : 0);
     area.value = existing ? `${existing}\n${text}` : text;
+    const added = reviewsForTranscription(res, baseChar, text);
+    state.pendingReviews.push(...added);
     area.scrollTop = area.scrollHeight;
   } else {
-    area.value = res.text || "";
+    area.value = rawText;
+    state.pendingReviews = reviewsForTranscription(res, 0, rawText);
   }
+
+  renderReviewUi();
+  if ($("traceModal") && !$("traceModal").hidden) renderCorrectionTrace();
   const segments = res.segments ? res.segments.length : 0;
   $("sttMeta").textContent = `${res.language} · ${res.duration.toFixed(1)}s · ${segments} 段`;
   updateCharCount();
@@ -247,7 +360,7 @@ async function handleTranscription(res, opts = {}) {
 const TRACE_SOURCE_LABELS = {
   exact_typo: "固定错字",
   hotword: "热词",
-  model: "整句模型",
+  model: "模型纠错",
 };
 
 const TRACE_KIND_LABELS = {
@@ -266,7 +379,7 @@ function traceElement(tag, className, text) {
 
 function updateTraceButton() {
   const btn = $("traceBtn");
-  if (btn) btn.disabled = !state.lastCorrection;
+  if (btn) btn.disabled = !state.lastCorrection && state.pendingReviews.length === 0;
 }
 
 function traceCandidateMeta(candidate) {
@@ -290,6 +403,137 @@ function traceCandidateMeta(candidate) {
   return parts.join(" · ");
 }
 
+function renderPendingReviews() {
+  const container = $("traceReviews");
+  if (!container) return;
+  container.textContent = "";
+  const area = $("text");
+  for (const review of state.pendingReviews) {
+    const card = traceElement("div", "trace-review");
+    const head = traceElement("div", "trace-review-head");
+    head.appendChild(traceElement("span", "trace-review-original", review.original));
+    const current = sliceChars(area.value, review.start, review.end);
+    if (current !== review.original) {
+      head.appendChild(
+        traceElement("span", "trace-review-note", "位置已变化，无法自动替换")
+      );
+    } else {
+      head.appendChild(
+        traceElement("span", "trace-review-note", "原文已保留，点选后才替换")
+      );
+    }
+    card.appendChild(head);
+
+    const list = traceElement("div", "trace-review-candidates");
+    const seen = new Set();
+    for (const candidate of review.candidates) {
+      if (!candidate || !candidate.text || seen.has(candidate.text)) continue;
+      seen.add(candidate.text);
+      const button = traceElement("button", "trace-review-candidate", candidate.text);
+      button.type = "button";
+      button.disabled = current !== review.original;
+      const source = TRACE_SOURCE_LABELS[candidate.source] || candidate.source || "候选";
+      button.title = `${source} · 点击后替换当前原文`;
+      button.addEventListener("click", () => {
+        applyReviewCandidate(review.id, candidate.text);
+      });
+      list.appendChild(button);
+    }
+    if (!seen.size) {
+      list.appendChild(traceElement("span", "trace-meta", "暂无可用候选"));
+    }
+    card.appendChild(list);
+    container.appendChild(card);
+  }
+}
+
+function remapTraceDisplayRanges(trace) {
+  if (!trace || !Array.isArray(trace.groups) || !Array.isArray(trace.decisions)) return;
+  const mapOffset = (offset) => {
+    let mapped = offset;
+    for (const edit of trace.groups) {
+      if (edit.decision !== "auto_correct" || edit.end > offset || !edit.selected) {
+        continue;
+      }
+      const oldLen = Math.max(0, edit.end - edit.start);
+      const newLen = textCharLength(edit.selected);
+      mapped += newLen - oldLen;
+    }
+    return Math.max(0, mapped);
+  };
+  for (const decision of trace.decisions) {
+    decision.display_start = mapOffset(decision.start);
+    decision.display_end = mapOffset(decision.end);
+  }
+}
+
+function applyReviewCandidate(reviewId, candidateText) {
+  const index = state.pendingReviews.findIndex((review) => review.id === reviewId);
+  if (index < 0) return;
+  const review = state.pendingReviews[index];
+  const area = $("text");
+  const current = sliceChars(area.value, review.start, review.end);
+  if (current !== review.original) {
+    setStatus("待确认区间对应的原文已变化，请手动确认", "error");
+    renderPendingReviews();
+    return;
+  }
+
+  const startUnit = charToCodeUnit(area.value, review.start);
+  const endUnit = charToCodeUnit(area.value, review.end);
+  area.value =
+    area.value.slice(0, startUnit) + candidateText + area.value.slice(endUnit);
+  const delta = textCharLength(candidateText) - (review.end - review.start);
+  state.pendingReviews.splice(index, 1);
+  for (const other of state.pendingReviews) {
+    if (other.start >= review.end) {
+      other.start += delta;
+      other.end += delta;
+    }
+  }
+
+  const trace = review.trace;
+  if (trace && Array.isArray(trace.groups)) {
+    const group = trace.groups.find(
+      (item) => item.start === review.sourceStart && item.end === review.sourceEnd
+    );
+    const decision = Array.isArray(trace.decisions)
+      ? trace.decisions.find(
+          (item) => item.start === review.sourceStart && item.end === review.sourceEnd
+        )
+      : null;
+    if (decision) {
+      const corrected = trace.corrected_text || "";
+      if (
+        sliceChars(corrected, decision.display_start, decision.display_end) ===
+        review.original
+      ) {
+        trace.corrected_text =
+          sliceChars(corrected, 0, decision.display_start) +
+          candidateText +
+          sliceChars(corrected, decision.display_end, textCharLength(corrected));
+      }
+      decision.decision = "auto_correct";
+      decision.selected = candidateText;
+      decision.reason = "user_confirmed_candidate";
+    }
+    if (group) {
+      group.decision = "auto_correct";
+      group.selected = candidateText;
+      group.reason = "user_confirmed_candidate";
+      for (const candidate of group.candidates || []) {
+        candidate.selected = candidate.text === candidateText;
+      }
+    }
+    remapTraceDisplayRanges(trace);
+  }
+
+  updateCharCount();
+  renderReviewUi();
+  if ($("traceModal") && !$("traceModal").hidden) renderCorrectionTrace();
+  setStatus(`已确认替换：${review.original} → ${candidateText}`, "ok");
+}
+
 function renderCorrectionTrace() {
   const trace = state.lastCorrection;
   const asr = $("traceAsr");
@@ -298,13 +542,16 @@ function renderCorrectionTrace() {
   const container = $("traceGroups");
   if (!asr || !corrected || !stats || !container) return;
 
+  renderPendingReviews();
   asr.textContent = trace ? trace.asr_text || "" : "";
   corrected.textContent = trace ? trace.corrected_text || "" : "";
   container.textContent = "";
 
   const groups = trace && Array.isArray(trace.groups) ? trace.groups : [];
   if (!trace) {
-    stats.textContent = "";
+    stats.textContent = state.pendingReviews.length
+      ? `最近一次转写没有可展示的流水；仍有 ${state.pendingReviews.length} 处待确认`
+      : "";
     container.appendChild(traceElement("div", "trace-empty", "暂无纠错记录"));
     return;
   }
@@ -329,11 +576,15 @@ function renderCorrectionTrace() {
   const modelCount = groups.filter((g) =>
     (g.candidates || []).some((c) => c.source === "model")
   ).length;
-  stats.textContent = `${groups.length} 组候选 · 采用 ${selectedCount} 处修改 · 热词 ${hotwordCount} 组 · 整句模型 ${modelCount} 组`;
+  stats.textContent = `${groups.length} 组候选 · 采用 ${selectedCount} 处修改 · 热词 ${hotwordCount} 组 · 模型纠错 ${modelCount} 组`;
 
   for (const group of groups) {
-    const details = traceElement("details", "trace-group");
-    details.open = Boolean(group.selected);
+    const needsReview = group.decision === "needs_review";
+    const details = traceElement(
+      "details",
+      "trace-group" + (needsReview ? " needs-review" : "")
+    );
+    details.open = Boolean(group.selected) || needsReview;
     const summary = traceElement("summary");
     summary.appendChild(
       traceElement("span", "trace-group-original", group.original || "")
@@ -343,9 +594,12 @@ function renderCorrectionTrace() {
       traceElement(
         "span",
         group.selected ? "trace-group-selected" : "trace-meta",
-        group.selected || "未采用"
+        group.selected || (needsReview ? "待确认" : "未采用")
       )
     );
+    if (needsReview) {
+      summary.appendChild(traceElement("span", "trace-badge", "待确认"));
+    }
     summary.appendChild(
       traceElement(
         "span",
@@ -393,7 +647,7 @@ function setTraceWindow(open) {
 }
 
 async function openTrace() {
-  if (!state.lastCorrection) return;
+  if (!state.lastCorrection && state.pendingReviews.length === 0) return;
   if ($("settingsModal") && !$("settingsModal").hidden) {
     await closeSettings();
   }
@@ -650,6 +904,7 @@ async function init() {
   $("settingsBtn").addEventListener("click", () => openSettings());
   if ($("traceBtn")) $("traceBtn").addEventListener("click", () => openTrace());
   if ($("traceClose")) $("traceClose").addEventListener("click", () => closeTrace());
+  if ($("reviewOpen")) $("reviewOpen").addEventListener("click", () => openTrace());
   if ($("setupDownloadBtn")) {
     $("setupDownloadBtn").addEventListener("click", () => openSettings("models"));
   }
@@ -700,7 +955,10 @@ async function init() {
     }
   });
   $("stopBtn").addEventListener("click", doStop);
-  $("text").addEventListener("input", updateCharCount);
+  $("text").addEventListener("input", () => {
+    updateCharCount();
+    clearPendingReviewsForManualEdit();
+  });
   $("language").addEventListener("change", async (e) => {
     const ok = await patchSettings({ language: e.target.value });
     if (!ok) return;

@@ -102,6 +102,10 @@
           <button id="traceBtn" class="trace-btn" type="button" disabled title="查看本次转写的纠错候选与选择明细">纠错流水线</button>
           <span id="charCount">0 字</span>
         </div>
+        <div id="reviewBar" class="review-bar" hidden>
+          <button id="reviewOpen" class="review-open" type="button">待确认</button>
+          <span>原文已保留；点选候选后再替换。自动复制、发送和播放使用当前原文。</span>
+        </div>
       </section>
 
       <footer class="bottombar">
@@ -155,6 +159,7 @@
             </div>
           </section>
           <div id="traceStats" class="trace-stats"></div>
+          <div id="traceReviews" class="trace-reviews"></div>
           <div id="traceGroups" class="trace-groups"></div>
         </div>
       </section>

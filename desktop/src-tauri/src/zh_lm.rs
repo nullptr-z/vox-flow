@@ -30,8 +30,8 @@ use ort::value::Tensor;
 use pinyin::{Pinyin, ToPinyin};
 
 use crate::correct::{
-    apply_candidate_edits, resolve_candidate_overlaps, CandidateSelection, CandidateSource,
-    CorrectionCandidate, Glossary, MatchKind,
+    apply_candidate_edits, original_evidence, resolve_candidate_overlaps, CandidateSelection,
+    CandidateSource, CorrectionCandidate, Glossary, MatchKind, RecallDrop, REVIEW_RUNNER_UP_MARGIN,
 };
 
 pub const MODEL_FILE: &str = "model_int8.onnx";
@@ -159,10 +159,7 @@ impl Engine {
         for name in MODEL_FILES {
             let path = dir.join(name);
             if !path.is_file() {
-                return Err(format!(
-                    "找不到中文纠错模型文件 {name}: {}",
-                    path.display()
-                ));
+                return Err(format!("找不到中文纠错模型文件 {name}: {}", path.display()));
             }
         }
         let threads = std::thread::available_parallelism()
@@ -440,13 +437,10 @@ impl Engine {
                         }
                         (Some(_), None) => false,
                         (None, None) => {
-                            let next_to_protected = protected
-                                .get(ci.wrapping_sub(1))
-                                .copied()
-                                .unwrap_or(false)
+                            let next_to_protected =
+                                protected.get(ci.wrapping_sub(1)).copied().unwrap_or(false)
                                 || protected.get(ci + 1).copied().unwrap_or(false);
-                            let pos_conflict =
-                                exact && prepositional_before_verb(&chars, ci);
+                            let pos_conflict = exact && prepositional_before_verb(&chars, ci);
                             let recent_completion =
                                 exact && completes_recent_term(&chars, ci, cand, recent);
                             let threshold = if pos_conflict || recent_completion {
@@ -519,7 +513,10 @@ impl Engine {
             let single_han = len == 1 && token.word.chars().next().map_or(false, is_han);
             let first = tag.chars().next().unwrap_or('\0');
             let function_word = tag != "uv"
-                && matches!(first, 'r' | 'p' | 'c' | 'u' | 'd' | 'e' | 'y' | 'o' | 'w' | 'q');
+                && matches!(
+                    first,
+                    'r' | 'p' | 'c' | 'u' | 'd' | 'e' | 'y' | 'o' | 'w' | 'q'
+                );
             infos.push(Tok {
                 start: char_start,
                 end: char_end,
@@ -635,19 +632,16 @@ impl Engine {
                 .filter(|c| c.start == start && c.end == end)
             {
                 let replacement: Vec<char> = cand.replacement.chars().collect();
-                if replacement.len() != end - start
-                    || !replacement.iter().all(|c| is_han(*c))
-                {
+                if replacement.len() != end - start || !replacement.iter().all(|c| is_han(*c)) {
                     continue;
                 }
                 let mut gain = 0.0f32;
                 let mut ok = true;
                 for (offset, &cand_ch) in replacement.iter().enumerate() {
                     let orig_ch = chars[start + offset];
-                    let (Some(&orig_id), Some(&cand_id)) = (
-                        self.char_ids.get(&orig_ch),
-                        self.char_ids.get(&cand_ch),
-                    ) else {
+                    let (Some(&orig_id), Some(&cand_id)) =
+                        (self.char_ids.get(&orig_ch), self.char_ids.get(&cand_ch))
+                    else {
                         ok = false;
                         break;
                     };
@@ -782,19 +776,16 @@ impl Engine {
                             let nominal = !name_like || is_nominal_word(word);
                             (*cf >= MIN_NEW_WORD_FREQ && nominal && gain >= min_gain, 1)
                         }
-                        (Some((of, _)), Some((cf, _))) => {
-                            (
+                        (Some((of, _)), Some((cf, _))) => (
                                 gain >= MARGIN_REAL_WORD
                                     && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
                                     && *of <= MAX_REAL_WORD_ORIGINAL_FREQ,
                                 2,
-                            )
-                        }
+                        ),
                         (Some(_), None) => (false, 0),
                         (None, None) => {
                             let pos_conflict = prepositional_before_verb(&chars, ci);
-                            let recent_completion =
-                                completes_recent_term(&chars, ci, cand, recent);
+                            let recent_completion = completes_recent_term(&chars, ci, cand, recent);
                             let threshold = if !name_like && (pos_conflict || recent_completion) {
                                 MARGIN_UNSUPPORTED_CONTEXT
                             } else {
@@ -814,19 +805,28 @@ impl Engine {
                     let context_supported = !name_like
                         && (prepositional_before_verb(&chars, ci)
                             || completes_recent_term(&chars, ci, cand, recent));
-                    out.push(CorrectionCandidate {
-                        start: ci,
-                        end: ci + 1,
-                        replacement: cand.to_string(),
-                        source: CandidateSource::Model,
-                        prior_score: prior,
-                        kind: None,
-                        exact_pinyin: true,
-                        canonical: false,
-                        model_gain: gain,
-                        context_supported,
-                        general_vocabulary: false,
-                    });
+                    let mut candidate = CorrectionCandidate::new(
+                        ci,
+                        ci + 1,
+                        &orig.to_string(),
+                        cand.to_string(),
+                        CandidateSource::Model,
+                        prior,
+                        None,
+                        true,
+                    );
+                    candidate.model_gain = gain;
+                    candidate.context_supported = context_supported;
+                    candidate.decision_threshold = if context_supported {
+                        MARGIN_UNSUPPORTED_CONTEXT
+                    } else {
+                        match prior {
+                            1 => 4.0,
+                            2 => 4.0,
+                            _ => 12.0,
+                        }
+                    };
+                    out.push(candidate);
                     break;
                 }
             }
@@ -846,7 +846,7 @@ impl Engine {
         recent: &[String],
         cancel: Option<&AtomicBool>,
     ) -> Result<String, String> {
-        self.correct_with_candidates_traced(text, candidates, glossary, recent, cancel)
+        self.correct_with_candidates_traced(text, candidates, Vec::new(), glossary, recent, cancel)
             .map(|selection| selection.corrected_text)
     }
 
@@ -857,6 +857,7 @@ impl Engine {
         &mut self,
         text: &str,
         mut candidates: Vec<CorrectionCandidate>,
+        recall_drops: Vec<RecallDrop>,
         glossary: Option<&Glossary>,
         recent: &[String],
         cancel: Option<&AtomicBool>,
@@ -866,6 +867,8 @@ impl Engine {
                 corrected_text: text.to_string(),
                 candidates: Vec::new(),
                 selected: Vec::new(),
+                review_spans: Vec::new(),
+                recall_drops,
             });
         }
         self.score_candidates(text, &mut candidates, cancel)?;
@@ -895,6 +898,9 @@ impl Engine {
 
         let text_chars: Vec<char> = text.chars().collect();
         let noun_ranges_cache = noun_ranges(text);
+        for cand in &mut candidates {
+            cand.refresh_evidence(0.0);
+        }
         let trace_candidates = candidates.clone();
         let selected = resolve_candidate_overlaps(text.chars().count(), candidates, |cand| {
             let debug = std::env::var_os("VOX_FLOW_CAND_DEBUG").is_some();
@@ -921,7 +927,7 @@ impl Engine {
                     if cand.model_gain < -2.0 {
                         None
                     } else {
-                        Some(10_000.0 + cand.prior_score as f64 + cand.model_gain as f64)
+                        Some(cand.evidence.total)
                     }
                 }
                 CandidateSource::Glossary => {
@@ -954,7 +960,8 @@ impl Engine {
                                     replacement.get(ci - cand.start) != text_chars.get(ci)
                                 })
                         });
-                        let candidate_noun_edit = noun_ranges(&cand.replacement)
+                        let candidate_noun_edit =
+                            noun_ranges(&cand.replacement)
                             .iter()
                             .any(|&(s, e, proper)| {
                                 !proper
@@ -987,34 +994,25 @@ impl Engine {
                         match cand.kind {
                             Some(MatchKind::Custom) => {}
                             Some(MatchKind::RareRelaxed) if cand.model_gain >= 4.0 => {}
+                            Some(MatchKind::NearPhrase) if cand.model_gain >= 2.0 => {}
                             _ => return None,
                         }
                     }
                     // A non-canonical spelling of the same pinyin must beat
                     // the lexicon's preferred form by a wide contextual margin.
                     if !cand.canonical {
-                        if let Some(canonical_gain) =
-                            canonical_gains.get(&(cand.start, cand.end))
-                        {
+                        if let Some(canonical_gain) = canonical_gains.get(&(cand.start, cand.end)) {
                             if cand.model_gain < canonical_gain + CANONICAL_OVERRIDE_MARGIN {
                                 return None;
                             }
                         }
                     }
-                    let near_penalty = if cand.exact_pinyin {
-                        0.0
-                    } else if cand.kind == Some(MatchKind::Custom) {
-                        1.0
-                    } else {
-                        4.0
-                    };
-                    Some(
-                        cand.prior_score as f64 / 10.0 + cand.model_gain as f64
-                            - near_penalty,
-                    )
+                    Some(cand.evidence.total)
                 }
                 CandidateSource::Model => {
-                    let threshold = if cand.context_supported {
+                    let threshold = if cand.decision_threshold > 0.0 {
+                        cand.decision_threshold
+                    } else if cand.context_supported {
                         MARGIN_UNSUPPORTED_CONTEXT
                     } else {
                         match cand.prior_score {
@@ -1026,16 +1024,55 @@ impl Engine {
                     if cand.model_gain < threshold {
                         None
                     } else {
-                        Some((cand.model_gain - threshold) as f64 + 0.1)
+                        Some(cand.evidence.total)
                     }
                 }
             }
         });
+        let mut review_spans = Vec::new();
+        let mut kept = Vec::new();
+        for cand in selected {
+            let (changed_start, changed_end) = changed_range(&cand, &text_chars);
+            let source_evidence = original_evidence(
+                text,
+                cand.start,
+                cand.end,
+                changed_start,
+                changed_end,
+                glossary,
+            );
+            let runner_up = trace_candidates
+                .iter()
+                .filter(|other| {
+                    other.start == cand.start
+                        && other.end == cand.end
+                        && other.replacement != cand.replacement
+                        && other.evidence.total > 0.0
+                })
+                .map(|other| other.evidence.total)
+                .fold(None, |best: Option<f64>, value| {
+                    Some(best.map_or(value, |current| current.max(value)))
+                });
+            let close_runner_up = runner_up.map_or(false, |utility| {
+                cand.evidence.total - utility <= REVIEW_RUNNER_UP_MARGIN
+            });
+            let ambiguous_phrase =
+                cand.kind == Some(MatchKind::NearPhrase) && source_evidence >= 1.0;
+            let ambiguous_competition = cand.changed_count >= 2 && close_runner_up;
+            if source_evidence >= 1.0 && (ambiguous_phrase || ambiguous_competition) {
+                review_spans.push((cand.start, cand.end));
+            } else {
+                kept.push(cand);
+            }
+        }
+        let selected = kept;
         let corrected_text = apply_candidate_edits(text, &selected);
         Ok(CandidateSelection {
             corrected_text,
             candidates: trace_candidates,
             selected,
+            review_spans,
+            recall_drops,
         })
     }
 
@@ -1067,6 +1104,25 @@ impl Engine {
             out.push_str(&fixed);
         }
         Ok(out)
+    }
+}
+
+/// Character range that actually differs between the source span and the
+/// candidate replacement. Ambiguity evidence must overlap these positions:
+/// a correct word elsewhere in a longer candidate span (for example 弱水 in
+/// 弱水山千) is not evidence against changing 山 → 三.
+fn changed_range(candidate: &CorrectionCandidate, text_chars: &[char]) -> (usize, usize) {
+    let replacement: Vec<char> = candidate.replacement.chars().collect();
+    let mut changed = Vec::new();
+    for offset in candidate.start..candidate.end {
+        let repl = replacement.get(offset - candidate.start);
+        if text_chars.get(offset) != repl {
+            changed.push(offset);
+        }
+    }
+    match (changed.first(), changed.last()) {
+        (Some(&start), Some(&end)) => (start, end + 1),
+        _ => (candidate.start, candidate.end),
     }
 }
 
@@ -1297,34 +1353,72 @@ mod tests {
         }
         let mut engine = Engine::load(&dir).expect("load zh-lm");
         let cases = [
-            ("今天天气很好，我们去公圆散步。", "今天天气很好，我们去公园散步。"),
+            (
+                "今天天气很好，我们去公圆散步。",
+                "今天天气很好，我们去公园散步。",
+            ),
             ("我们明天要开一个视屏会议。", "我们明天要开一个视频会议。"),
-            ("他的成绩很好，老师经常表杨他。", "他的成绩很好，老师经常表扬他。"),
+            (
+                "他的成绩很好，老师经常表杨他。",
+                "他的成绩很好，老师经常表扬他。",
+            ),
             ("这个问题的答案很明现。", "这个问题的答案很明显。"),
             ("请把文件发给我，我在线等。", "请把文件发给我，我在线等。"),
             ("请在检查一遍代码", "请再检查一遍代码"),
             ("请在核对一下数据", "请再核对一下数据"),
-            ("请把文件在发一遍，我刚才没收到", "请把文件再发一遍，我刚才没收到"),
+            (
+                "请把文件在发一遍，我刚才没收到",
+                "请把文件再发一遍，我刚才没收到",
+            ),
             ("我在吃饭", "我在吃饭"),
             ("我在写代码", "我在写代码"),
             ("他在学习中文", "他在学习中文"),
             ("这个 API 返回 200 状态码", "这个 API 返回 200 状态码"),
             ("这个接口用 OAuth2 鉴权", "这个接口用 OAuth2 鉴权"),
-            ("我今天要去公司开会，不要迟道。", "我今天要去公司开会，不要迟到。"),
-            ("今年的产量比去年增张了百分之十。", "今年的产量比去年增长了百分之十。"),
-            ("他每天早上都去操厂锻炼身体。", "他每天早上都去操场锻炼身体。"),
+            (
+                "我今天要去公司开会，不要迟道。",
+                "我今天要去公司开会，不要迟到。",
+            ),
+            (
+                "今年的产量比去年增张了百分之十。",
+                "今年的产量比去年增长了百分之十。",
+            ),
+            (
+                "他每天早上都去操厂锻炼身体。",
+                "他每天早上都去操场锻炼身体。",
+            ),
             ("请把这份报告发给经里。", "请把这份报告发给经理。"),
-            ("今天天气很好，我们去公园散步。", "今天天气很好，我们去公园散步。"),
-            ("这个项目的进度比计划提前了两天。", "这个项目的进度比计划提前了两天。"),
-            ("这本书的价格有点贵，但是内容很实用。", "这本书的价格有点贵，但是内容很实用。"),
-            ("会议定在明天下午三点，请大家准时参加。", "会议定在明天下午三点，请大家准时参加。"),
-            ("这款软件的界面很友好，功能也很实用。", "这款软件的界面很友好，功能也很实用。"),
-            ("我们下周去北京出差，顺便看一下老朋友。", "我们下周去北京出差，顺便看一下老朋友。"),
+            (
+                "今天天气很好，我们去公园散步。",
+                "今天天气很好，我们去公园散步。",
+            ),
+            (
+                "这个项目的进度比计划提前了两天。",
+                "这个项目的进度比计划提前了两天。",
+            ),
+            (
+                "这本书的价格有点贵，但是内容很实用。",
+                "这本书的价格有点贵，但是内容很实用。",
+            ),
+            (
+                "会议定在明天下午三点，请大家准时参加。",
+                "会议定在明天下午三点，请大家准时参加。",
+            ),
+            (
+                "这款软件的界面很友好，功能也很实用。",
+                "这款软件的界面很友好，功能也很实用。",
+            ),
+            (
+                "我们下周去北京出差，顺便看一下老朋友。",
+                "我们下周去北京出差，顺便看一下老朋友。",
+            ),
         ];
         let mut mismatches: Vec<(String, String, String)> = Vec::new();
         for (input, expected) in cases {
             let t0 = Instant::now();
-            let got = engine.correct_with_recent(input, None, &[], None).expect("correct");
+            let got = engine
+                .correct_with_recent(input, None, &[], None)
+                .expect("correct");
             println!(
                 "{:.2}s: {} -> {} (expect {})",
                 t0.elapsed().as_secs_f32(),
@@ -1339,6 +1433,50 @@ mod tests {
         assert!(mismatches.is_empty(), "mismatches: {mismatches:?}");
     }
 
+    #[test]
+    fn weak_water_phrase_recall_selection_and_ambiguity() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            eprintln!("skip: zh-lm model missing");
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+        let glossary = Glossary::new_mixed(["弱水三千"], Vec::<String>::new());
+        for text in [
+            "我问弱水山千。",
+            "我问弱水山前。",
+            "我不问弱水三千。",
+            "弱水山千。",
+        ] {
+            let trace = crate::correct::correct_with_model_traced(
+                text,
+                text,
+                false,
+                Some(&glossary),
+                &[],
+                Some(&mut engine),
+                None,
+            )
+            .expect("correct");
+            println!(
+                "{text} -> {} decisions={:?}",
+                trace.corrected_text,
+                trace
+                    .decisions
+                    .iter()
+                    .map(|d| (d.decision, d.original.as_str(), d.selected.as_deref()))
+                    .collect::<Vec<_>>()
+            );
+            for group in &trace.groups {
+                for c in &group.candidates {
+                    println!(
+                        "  {} -> {} kind={:?} relation={} gain={:.2} evidence={:?}",
+                        group.original, c.text, c.kind, c.pinyin_relation, c.model_gain, c.evidence
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn protects_exact_wow_terms_from_model_edits() {
         let dir = model_dir();
@@ -1356,7 +1494,9 @@ mod tests {
             "经典旧世",
         ]);
         let text = "我们打纳克萨玛斯，格鲁尔在祖阿曼，奥妮克希亚和玛拉顿开嗜血，经典旧世";
-        let got = engine.correct_with_recent(text, Some(&glossary), &[], None).expect("correct");
+        let got = engine
+            .correct_with_recent(text, Some(&glossary), &[], None)
+            .expect("correct");
         assert_eq!(got, text);
     }
 
@@ -1388,7 +1528,9 @@ mod tests {
         let mut engine = Engine::load(&dir).expect("load zh-lm");
         let glossary = Glossary::new(["霜之哀伤", "灰烬使者"]);
         let text = "我拿到了霜之哀伤和灰烬使者。";
-        let got = engine.correct_with_recent(text, Some(&glossary), &[], None).expect("correct");
+        let got = engine
+            .correct_with_recent(text, Some(&glossary), &[], None)
+            .expect("correct");
         assert_eq!(got, text);
     }
 }
