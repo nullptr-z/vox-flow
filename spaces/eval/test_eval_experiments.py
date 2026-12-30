@@ -563,6 +563,44 @@ class ChallengeTests(unittest.TestCase):
             path.write_text(json.dumps(row) + "\n", encoding="utf-8")
             self.assertEqual(len(load_challenge(path)), 1)
 
+    def test_source_types_are_validated_and_filtered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "challenge.jsonl"
+            real = {
+                "id": "real-1", "asr_raw": "甲", "corrected": "甲",
+                "expected": "C", "review_status": "reviewed",
+                "reviewed_by": "tester", "reviewed_at": "2026-12-30",
+                "challenge_group": "clean_long",
+            }
+            synthetic = dict(real, id="synth-1", source_type="synthetic_tts_stt")
+            path.write_text(
+                json.dumps(real) + "\n" + json.dumps(synthetic) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(len(load_challenge(path)), 2)
+            self.assertEqual(
+                [row["id"] for row in load_challenge(path, source="real_asr")],
+                ["real-1"],
+            )
+            self.assertEqual(
+                [
+                    row["id"]
+                    for row in load_challenge(path, source="synthetic_tts_stt")
+                ],
+                ["synth-1"],
+            )
+            self.assertEqual(len(load_challenge(path, source="all")), 2)
+            coverage = challenge_coverage(load_challenge(path))
+            self.assertEqual(coverage["by_source"]["real_asr"]["rows"], 1)
+            self.assertEqual(
+                coverage["by_source"]["synthetic_tts_stt"]["rows"], 1
+            )
+
+            synthetic["source_type"] = "unknown"
+            path.write_text(json.dumps(synthetic) + "\n", encoding="utf-8")
+            with self.assertRaises(ExperimentError):
+                load_challenge(path)
+
 
 class LifecycleAndChallengeCoverageTests(unittest.TestCase):
     def test_lifecycle_counts_include_all_seven_stages(self):

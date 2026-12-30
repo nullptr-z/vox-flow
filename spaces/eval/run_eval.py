@@ -751,6 +751,7 @@ def run_experiment_command(args, rows, enabled, config_path):
             run_oracle=use_oracle,
             run_context=use_context,
             challenge_mode=bool(args.challenge),
+            coverage_required=args.challenge_source != "synthetic_tts_stt",
         )
     report["meta"] = {
         "dataset": str(args.challenge) if args.challenge else str(args.eval),
@@ -759,6 +760,7 @@ def run_experiment_command(args, rows, enabled, config_path):
         "config": str(config_path) if config_path else None,
         "recent_state_disabled": state_disabled,
         "challenge_mode": bool(args.challenge),
+        "challenge_source": args.challenge_source,
     }
     out = args.experiment_out
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -1000,6 +1002,12 @@ def main():
         help="独立人工复核挑战集（默认 spaces/eval/challenge.jsonl）；不进入发布分母",
     )
     ap.add_argument(
+        "--challenge-source",
+        choices=("real_asr", "synthetic_tts_stt", "all"),
+        default="real_asr",
+        help="挑战集来源；默认只跑真实 ASR，避免合成样本混入真实安全结论",
+    )
+    ap.add_argument(
         "--determinism-check",
         action="store_true",
         help="阶段 A：独立进程双跑，比较输出、候选、评分、决策和 trace",
@@ -1099,14 +1107,27 @@ def main():
         from eval_experiments import load_challenge
 
         try:
-            full_rows = load_challenge(args.challenge)
+            full_rows = load_challenge(
+                args.challenge, source=args.challenge_source
+            )
         except Exception as exc:
             print(str(exc), file=sys.stderr)
             return 2
         # The challenge set has its own denominator and baseline file.
         prev_rows = None
         if args.results == HERE / "results.json":
-            args.results = HERE / "challenge_results.json"
+            args.results = HERE / (
+                "challenge_results.json"
+                if args.challenge_source == "real_asr"
+                else f"challenge_results_{args.challenge_source}.json"
+            )
+        if (
+            args.experiment_out == HERE / "stage_a_results.json"
+            and args.challenge_source != "real_asr"
+        ):
+            args.experiment_out = (
+                HERE / f"stage_a_results_{args.challenge_source}.json"
+            )
     else:
         full_rows = load_jsonl(args.eval)
         prev_rows = None

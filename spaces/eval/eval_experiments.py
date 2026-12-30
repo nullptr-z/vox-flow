@@ -741,7 +741,7 @@ def stage_a_diagnosis(oracle, context):
 
 
 def run_stage_a(run_batch, rows, *, run_oracle=True, run_context=True,
-                challenge_mode=False):
+                challenge_mode=False, coverage_required=True):
     determinism, baseline = run_determinism_gate(run_batch, rows)
     report = {
         "determinism": determinism,
@@ -790,6 +790,6 @@ def run_stage_a(run_batch, rows, *, run_oracle=True, run_context=True,
         determinism,
         oracle,
         context,
-        coverage=report.get("challenge_coverage"),
+        coverage=report.get("challenge_coverage") if coverage_required else None,
     )
     return report

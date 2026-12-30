@@ -1,7 +1,18 @@
-`challenge.jsonl` 当前有 13 条人工复核样本：`multi_error_long` 6 条、
-`few_error_fixed` 3 条、`clean_long` 2 条、`proper_hotword_ambiguous` 2 条。
-它是独立于 `eval.jsonl` 的 JSONL 文件，不把现有 806 条复制过来充当挑战集。
-新增样本仍须来自真实记录并人工复核，不能填入推测样本。
+`challenge.jsonl` 当前有 22 条人工复核样本：
+
+- 真实 ASR 13 条：`multi_error_long` 6 条、`few_error_fixed` 3 条、
+  `clean_long` 2 条、`proper_hotword_ambiguous` 2 条；
+- 本地合成 9 条：`clean_long` 5 条、`multi_error_long` 4 条。
+
+合成样本通过 `source_type: "synthetic_tts_stt"` 显式标记。默认评测只读取
+`real_asr`，真实 ASR 指标的分母仍是原来的 13 条；需要查看合成诊断时使用
+`--challenge-source synthetic_tts_stt`，需要合并查看时使用
+`--challenge-source all`。合成结果不能代表真实录音的误改率。
+
+当前 9 条合成样本按复核人给定的文本入库，`asr_raw == corrected`，用于正确长句
+安全检查，不采用 TTS→STT 的转写作为金标。对应音频在
+`clone-corpus/T001.wav`–`T009.wav`，原始意图分组保存在 `intended_group`。
+它们不进入发布分母，也不计入真实记录的扩充目标。
 
 ## 录入要求
 
@@ -17,6 +28,8 @@
   - `few_error_fixed`：错误较少且第一轮已经修对；
   - `clean_long`：完全正确的长句；
   - `proper_hotword_ambiguous`：专名、热词或 B 档歧义；
+- `source_type`：缺省为 `real_asr`；合成数据必须显式写
+  `synthetic_tts_stt`，不能伪装成真实 ASR。
 - A 档必须有唯一 `corrected` 金标；
 - B 档必须有 `ambiguity_note`，不参与强制金标编辑归因，但仍检查错误自动修改；
 - 多编辑或重复字样本必须人工复核 LCS 对齐，不能把自动对齐直接当作语言学事实；
@@ -64,6 +77,14 @@ python3 spaces/eval/run_eval.py --challenge --context-experiment $COMMON
 
 # 三个阶段一起跑；默认写入 stage_a_results.json
 python3 spaces/eval/run_eval.py --challenge \
+  --determinism-check --oracle --context-experiment $COMMON
+
+# 单独跑合成样本；默认不会覆盖真实 ASR 的 stage_a_results.json
+python3 spaces/eval/run_eval.py --challenge --challenge-source synthetic_tts_stt \
+  --determinism-check --oracle --context-experiment $COMMON
+
+# 合并诊断；同样需要显式指定，输出独立文件
+python3 spaces/eval/run_eval.py --challenge --challenge-source all \
   --determinism-check --oracle --context-experiment $COMMON
 ```
 

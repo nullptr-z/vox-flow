@@ -34,6 +34,10 @@
     "review_status": {
       "const": "reviewed"
     },
+    "source_type": {
+      "enum": ["real_asr", "synthetic_tts_stt"],
+      "description": "缺省为 real_asr；合成数据必须显式标记，不能计入真实 ASR 指标。"
+    },
     "challenge_group": {
       "enum": [
         "multi_error_long",

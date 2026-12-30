@@ -14,6 +14,16 @@ CHALLENGE_GROUPS = {
     "proper_hotword_ambiguous": "专名、热词或 B 档歧义",
 }
 
+SOURCE_TYPES = {
+    "real_asr": "真实 ASR 记录",
+    "synthetic_tts_stt": "本地 TTS 合成、STT 转写并经人工复核",
+}
+DEFAULT_SOURCE_TYPE = "real_asr"
+
+
+def source_type(row):
+    return row.get("source_type") or DEFAULT_SOURCE_TYPE
+
 
 def validate_challenge_rows(rows):
     """Validate human-reviewed rows; return all problems instead of raising."""
@@ -39,6 +49,11 @@ def validate_challenge_rows(rows):
                 f"line {index}: challenge_group must be one of "
                 + "/".join(CHALLENGE_GROUPS)
             )
+        if source_type(row) not in SOURCE_TYPES:
+            problems.append(
+                f"line {index}: source_type must be one of "
+                + "/".join(SOURCE_TYPES)
+            )
         if row.get("expected") == "A" and not isinstance(row.get("corrected"), str):
             problems.append(f"line {index}: A-tier corrected gold is required")
         if row.get("expected") == "B" and not row.get("ambiguity_note"):
@@ -58,25 +73,39 @@ def validate_challenge_rows(rows):
 
 def challenge_coverage(rows):
     counts = {group: 0 for group in CHALLENGE_GROUPS}
+    by_source = {}
     for row in rows:
         group = row.get("challenge_group")
         if group in counts:
             counts[group] += 1
+        kind = source_type(row)
+        bucket = by_source.setdefault(
+            kind,
+            {"rows": 0, "groups": {name: 0 for name in CHALLENGE_GROUPS}},
+        )
+        bucket["rows"] += 1
+        if group in counts:
+            bucket["groups"][group] += 1
     missing = [group for group, count in counts.items() if count == 0]
     return {
         "rows": len(rows),
         "groups": counts,
         "missing_groups": missing,
         "complete": not missing,
+        "by_source": by_source,
     }
 
 
-def load_challenge(path):
+def load_challenge(path, source=None):
     """Load the independent, human-reviewed challenge set.
 
     Unreviewed drafts are rejected as a group rather than silently mixed into a
     metric denominator.  The file may be empty while real before/after records
     are still being collected.
+
+    ``source`` optionally filters by source type (``real_asr`` /
+    ``synthetic_tts_stt``); ``all`` or ``None`` keeps every row.  Real and
+    synthetic metrics stay separate unless the caller explicitly asks for all.
     """
     path = Path(path)
     if not path.is_file():
@@ -93,4 +122,8 @@ def load_challenge(path):
     problems = validate_challenge_rows(rows)
     if problems:
         raise ExperimentError("挑战集校验失败：\n" + "\n".join(problems[:30]))
+    if source and source != "all":
+        rows = [row for row in rows if source_type(row) == source]
+        if not rows:
+            raise ExperimentError(f"挑战集没有 source_type={source!r} 的样本：{path}")
     return rows
