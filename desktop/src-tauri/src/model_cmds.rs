@@ -113,10 +113,7 @@ pub fn system_capture_available() -> bool {
 }
 
 #[tauri::command(async)]
-pub fn start_corpus_recording(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
+pub fn start_corpus_recording(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let mut guard = state
         .corpus_capture
         .lock()
@@ -226,14 +223,7 @@ pub fn enroll_voice_from_corpus(
     let language = language
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "zh".to_string());
-    crate::clone::enroll_paths(
-        &app,
-        &state,
-        &resolved,
-        name,
-        &language,
-        reference_text,
-    )
+    crate::clone::enroll_paths(&app, &state, &resolved, name, &language, reference_text)
 }
 
 /// Transcribe a reference clip or corpus selection so the user can review and

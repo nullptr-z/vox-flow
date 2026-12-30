@@ -159,7 +159,8 @@ impl Settings {
         self.hotword_packs = packs;
         let mut custom: Vec<String> = Vec::new();
         for raw in &self.custom_hotwords {
-            for part in raw.split(|c| matches!(c, '\n' | '\r' | ',' | '，' | '、' | ';' | '；')) {
+            for part in raw.split(|c| matches!(c, '\n' | '\r' | ',' | '，' | '、' | ';' | '；'))
+            {
                 let term: String = part.trim().chars().take(64).collect();
                 if !term.is_empty() && !custom.contains(&term) {
                     custom.push(term);
@@ -281,10 +282,7 @@ fn settings_path(app: &AppHandle) -> Option<PathBuf> {
 
 pub fn load(app: &AppHandle) -> Settings {
     let path = settings_path(app);
-    let mut settings = match path
-        .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-    {
+    let mut settings = match path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
         Some(text) => match serde_json::from_str::<Settings>(&text) {
             Ok(s) => s,
             Err(e) => {
@@ -296,10 +294,7 @@ pub fn load(app: &AppHandle) -> Settings {
                 if let Some(p) = &path {
                     let backup = p.with_extension("json.corrupt");
                     if std::fs::copy(p, &backup).is_ok() {
-                        crate::diag::log(&format!(
-                            "settings backup written: {}",
-                            backup.display()
-                        ));
+                        crate::diag::log(&format!("settings backup written: {}", backup.display()));
                     }
                 }
                 Settings::default()

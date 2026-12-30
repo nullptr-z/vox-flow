@@ -28,7 +28,11 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use crate::correct::Glossary;
+use serde::Deserialize;
+
+use crate::correct::{
+    CandidateSource, CorrectionCandidate, Glossary, MatchKind, OracleEdit, OracleMode,
+};
 use crate::zh_lm::Engine;
 
 /// Candidate hotword lexicon directories (repo checkout + app data dir).
@@ -82,6 +86,89 @@ fn push_terms(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Eval-only candidate description for frozen-context and oracle experiments.
+#[derive(Clone, Debug, Deserialize)]
+struct CandidateSpec {
+    start: usize,
+    end: usize,
+    replacement: String,
+    #[serde(default = "default_candidate_source")]
+    source: String,
+    #[serde(default)]
+    prior_score: i32,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    exact_pinyin: Option<bool>,
+    #[serde(default)]
+    canonical: bool,
+    #[serde(default)]
+    general_vocabulary: bool,
+    #[serde(default)]
+    context_supported: bool,
+    #[serde(default)]
+    recall_rank: usize,
+    #[serde(default)]
+    decision_threshold: f32,
+}
+
+fn default_candidate_source() -> String {
+    "model".to_string()
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct OracleEditSpec {
+    start: usize,
+    end: usize,
+    replacement: String,
+}
+
+fn parse_kind(value: Option<&str>) -> Option<MatchKind> {
+    match value? {
+        "strict" => Some(MatchKind::Strict),
+        "common_relaxed" => Some(MatchKind::CommonRelaxed),
+        "rare_relaxed" => Some(MatchKind::RareRelaxed),
+        "custom" => Some(MatchKind::Custom),
+        "near_phrase" => Some(MatchKind::NearPhrase),
+        _ => None,
+    }
+}
+
+fn build_candidate(spec: &CandidateSpec, source_text: &str) -> Option<CorrectionCandidate> {
+    let chars: Vec<char> = source_text.chars().collect();
+    if spec.start >= spec.end || spec.end > chars.len() {
+        return None;
+    }
+    let original: String = chars[spec.start..spec.end].iter().collect();
+    let source = match spec.source.as_str() {
+        "exact_typo" => CandidateSource::ExactTypo,
+        "hotword" | "glossary" => CandidateSource::Glossary,
+        _ => CandidateSource::Model,
+    };
+    let mut candidate = CorrectionCandidate::new(
+        spec.start,
+        spec.end,
+        &original,
+        spec.replacement.clone(),
+        source,
+        spec.prior_score,
+        parse_kind(spec.kind.as_deref()),
+        false,
+    );
+    candidate.exact_pinyin = spec.exact_pinyin.unwrap_or_else(|| {
+        matches!(
+            candidate.pinyin_relation.as_str(),
+            "same_pinyin_same_tone" | "same_pinyin_diff_tone"
+        )
+    });
+    candidate.canonical = spec.canonical;
+    candidate.general_vocabulary = spec.general_vocabulary;
+    candidate.context_supported = spec.context_supported;
+    candidate.recall_rank = spec.recall_rank;
+    candidate.decision_threshold = spec.decision_threshold;
+    Some(candidate)
+}
+
 pub fn run(args: &[String]) -> i32 {
     let mut use_typo = false;
     let mut use_zh_correct = false;
@@ -96,6 +183,8 @@ pub fn run(args: &[String]) -> i32 {
     let mut flag_hotwords = false;
     let mut use_recent_lru = false;
     let mut use_trace = false;
+    let mut use_diagnostics = false;
+    let mut diagnostic_round = 1usize;
 
     let mut i = 0;
     while i < args.len() {
@@ -107,6 +196,20 @@ pub fn run(args: &[String]) -> i32 {
             "--hotwords" => flag_hotwords = true,
             "--recent-lru" => use_recent_lru = true,
             "--trace" => use_trace = true,
+            "--diagnostics" => {
+                use_trace = true;
+                use_diagnostics = true;
+            }
+            "--round" => {
+                i += 1;
+                match args.get(i).and_then(|v| v.parse::<usize>().ok()) {
+                    Some(v) if v > 0 => diagnostic_round = v,
+                    _ => {
+                        eprintln!("--round needs a positive integer");
+                        return 2;
+                    }
+                }
+            }
             "--config" => {
                 i += 1;
                 match args.get(i) {
@@ -234,10 +337,10 @@ pub fn run(args: &[String]) -> i32 {
                                 } else {
                                     let format =
                                         if p.extension().and_then(|s| s.to_str()) == Some("json") {
-                                        crate::hotwords::LexiconFormat::MemeJson
-                                    } else {
-                                        crate::hotwords::LexiconFormat::WowTsv
-                                    };
+                                            crate::hotwords::LexiconFormat::MemeJson
+                                        } else {
+                                            crate::hotwords::LexiconFormat::WowTsv
+                                        };
                                     (format, crate::hotwords::parse_lexicon_auto(&t))
                                 };
                             match format {
@@ -334,6 +437,7 @@ pub fn run(args: &[String]) -> i32 {
             .unwrap_or_default()
             .to_string();
 
+        let started = std::time::Instant::now();
         let recent = if use_recent_lru {
             recent_terms.snapshot()
         } else {
@@ -344,16 +448,183 @@ pub fn run(args: &[String]) -> i32 {
         } else {
             None
         };
-        let (text, trace) = if use_trace {
-            let trace = match crate::correct::correct_with_model_traced(
+        let round = v
+            .get("round")
+            .and_then(|n| n.as_u64())
+            .map(|n| n as usize)
+            .unwrap_or(diagnostic_round);
+        let (text, trace) = if v
+            .get("replay_context")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+        {
+            // Eval-only cost replay: run the normal generator and selector on
+            // an equal-length context so latency includes candidate generation.
+            // Its output is not composed into an experiment result.
+            let Some(engine) = engine.as_mut() else {
+                eprintln!("replay_context requires --zh-lm or --config with model");
+                return 2;
+            };
+            let source_text = v
+                .get("source_text")
+                .and_then(|s| s.as_str())
+                .unwrap_or(&input);
+            let context_text = v
+                .get("context_text")
+                .and_then(|s| s.as_str())
+                .unwrap_or(source_text);
+            if source_text.chars().count() != context_text.chars().count() {
+                eprintln!("replay_context requires equal-length context_text");
+                return 2;
+            }
+            let trace = match crate::correct::correct_with_model_diagnostics(
+                source_text,
+                context_text,
+                use_typo,
+                candidate_glossary,
+                &recent,
+                Some(engine),
+                None,
+                round,
+            ) {
+                Ok(trace) => trace,
+                Err(e) => {
+                    eprintln!("context replay failed on id {id}: {e}");
+                    return 1;
+                }
+            };
+            (trace.corrected_text.clone(), Some(trace))
+        } else if let Some(mode_value) = v.get("oracle_mode") {
+            let mode = match mode_value.as_str().unwrap_or("candidate_library") {
+                "generator" | "generation" => OracleMode::Generator,
+                _ => OracleMode::CandidateLibrary,
+            };
+            let specs: Vec<OracleEditSpec> = match v
+                .get("oracle_edits")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+            {
+                Ok(specs) => specs.unwrap_or_default(),
+                Err(e) => {
+                    eprintln!("line {}: bad oracle_edits: {e}", lineno + 1);
+                    return 2;
+                }
+            };
+            let edits: Vec<OracleEdit> = specs
+                .into_iter()
+                .map(|spec| OracleEdit {
+                    start: spec.start,
+                    end: spec.end,
+                    replacement: spec.replacement,
+                })
+                .collect();
+            let source_text = v
+                .get("source_text")
+                .and_then(|s| s.as_str())
+                .unwrap_or(&input);
+            let trace = match crate::correct::correct_with_oracle_diagnostics(
                 &input,
-                &input,
+                source_text,
                 use_typo,
                 candidate_glossary,
                 &recent,
                 engine.as_mut(),
                 None,
+                round,
+                mode,
+                &edits,
             ) {
+                Ok(trace) => trace,
+                Err(e) => {
+                    eprintln!("oracle correction failed on id {id}: {e}");
+                    return 1;
+                }
+            };
+            (trace.corrected_text.clone(), Some(trace))
+        } else if let Some(spec_values) = v.get("frozen_candidates") {
+            let specs: Vec<CandidateSpec> = match serde_json::from_value(spec_values.clone()) {
+                Ok(specs) => specs,
+                Err(e) => {
+                    eprintln!("line {}: bad frozen_candidates: {e}", lineno + 1);
+                    return 2;
+                }
+            };
+            let Some(engine) = engine.as_mut() else {
+                eprintln!("frozen_candidates requires --zh-lm or --config with model");
+                return 2;
+            };
+            let source_text = v
+                .get("source_text")
+                .and_then(|s| s.as_str())
+                .unwrap_or(&input);
+            let context_text = v
+                .get("context_text")
+                .and_then(|s| s.as_str())
+                .unwrap_or(source_text);
+            let candidates: Vec<CorrectionCandidate> = specs
+                .iter()
+                .filter_map(|spec| build_candidate(spec, source_text))
+                .collect();
+            let blocked_spans: Vec<(usize, usize)> = v
+                .get("blocked_spans")
+                .and_then(|value| value.as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let pair = item.as_array()?;
+                            Some((
+                                pair.first()?.as_u64()? as usize,
+                                pair.get(1)?.as_u64()? as usize,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let trace = match crate::correct::correct_with_frozen_candidates_diagnostics(
+                &input,
+                source_text,
+                context_text,
+                candidates,
+                candidate_glossary,
+                &recent,
+                engine,
+                None,
+                round,
+                &blocked_spans,
+            ) {
+                Ok(trace) => trace,
+                Err(e) => {
+                    eprintln!("frozen-context correction failed on id {id}: {e}");
+                    return 1;
+                }
+            };
+            (trace.corrected_text.clone(), Some(trace))
+        } else if use_trace {
+            let trace = if use_diagnostics {
+                crate::correct::correct_with_model_diagnostics(
+                    &input,
+                    &input,
+                    use_typo,
+                    candidate_glossary,
+                    &recent,
+                    engine.as_mut(),
+                    None,
+                    round,
+                )
+            } else {
+                crate::correct::correct_with_model_traced(
+                    &input,
+                    &input,
+                    use_typo,
+                    candidate_glossary,
+                    &recent,
+                    engine.as_mut(),
+                    None,
+                )
+            };
+            let trace = match trace {
                 Ok(trace) => trace,
                 Err(e) => {
                     eprintln!("correction failed on id {id}: {e}");
@@ -362,29 +633,35 @@ pub fn run(args: &[String]) -> i32 {
             };
             (trace.corrected_text.clone(), Some(trace))
         } else {
-        let text = match crate::correct::correct_with_model(
-            &input,
-            use_typo,
-            candidate_glossary,
-            &recent,
-            engine.as_mut(),
-            None,
-        ) {
-            Ok(text) => text,
-            Err(e) => {
-                eprintln!("correction failed on id {id}: {e}");
-                return 1;
-            }
-        };
+            let text = match crate::correct::correct_with_model(
+                &input,
+                use_typo,
+                candidate_glossary,
+                &recent,
+                engine.as_mut(),
+                None,
+            ) {
+                Ok(text) => text,
+                Err(e) => {
+                    eprintln!("correction failed on id {id}: {e}");
+                    return 1;
+                }
+            };
             (text, None)
         };
+        let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
         if use_recent_lru {
             if let Some(g) = glossary.as_ref() {
                 recent_terms.observe_text(g, &input);
             }
         }
 
-        let mut out = serde_json::json!({ "id": id, "input": input, "output": text });
+        let mut out = serde_json::json!({
+            "id": id,
+            "input": input,
+            "output": text,
+            "latency_ms": latency_ms,
+        });
         if let Some(trace) = trace {
             out["trace"] = serde_json::to_value(trace).unwrap_or(serde_json::Value::Null);
         }

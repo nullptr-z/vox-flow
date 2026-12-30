@@ -63,11 +63,7 @@ mod imp {
         let status = Command::new("say")
             .arg("-v")
             .arg(&voice)
-            .args([
-                "--file-format=WAVE",
-                "--data-format=LEI16@22050",
-                "-o",
-            ])
+            .args(["--file-format=WAVE", "--data-format=LEI16@22050", "-o"])
             .arg(out_path)
             .arg("--")
             .arg(text)
@@ -121,10 +117,7 @@ mod imp {
 
     pub fn list_voices() -> Vec<Voice> {
         let script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.GetInstalledVoices() | ForEach-Object { $i=$_.VoiceInfo; Write-Output ($i.Name + '|' + $i.Culture.Name) }; $s.Dispose()";
-        let out = match powershell(script)
-            .stdin(Stdio::null())
-            .output()
-        {
+        let out = match powershell(script).stdin(Stdio::null()).output() {
             Ok(o) => o,
             Err(_) => return Vec::new(),
         };

@@ -158,14 +158,8 @@ pub fn start_continuous(
             if !st.speech_active.load(Ordering::Relaxed) {
                 emit_status(&app_worker, &st, "transcribing");
             }
-            let res = transcribe_cached(
-                &app_worker,
-                &st,
-                &samples,
-                rate,
-                &language_worker,
-                duration,
-            );
+            let res =
+                transcribe_cached(&app_worker, &st, &samples, rate, &language_worker, duration);
             if !worker_alive.load(Ordering::Relaxed) {
                 break;
             }
@@ -270,13 +264,7 @@ pub fn synthesize(
     let force_mic = to_mic.unwrap_or(false);
     let voice = voice.filter(|v| !v.trim().is_empty());
 
-    let (
-        zipvoice_speed,
-        zipvoice_guidance,
-        clone_engine,
-        qwen3_sampling,
-        qwen3_icl,
-    ) = state
+    let (zipvoice_speed, zipvoice_guidance, clone_engine, qwen3_sampling, qwen3_icl) = state
         .settings
         .lock()
         .map(|s| {
@@ -466,7 +454,11 @@ fn playback_device(state: &AppState, force_mic: bool) -> Result<Option<String>, 
         settings.output_device
     };
     let device = device.trim().to_string();
-    Ok(if device.is_empty() { None } else { Some(device) })
+    Ok(if device.is_empty() {
+        None
+    } else {
+        Some(device)
+    })
 }
 
 /// Start a live playback stream at `src_rate` and let `produce` push chunks
@@ -484,11 +476,8 @@ fn run_stream(
 ) -> Result<(Vec<f32>, bool), String> {
     let device = playback_device(state, force_mic)?;
     stop_player(state);
-    let (player, sink) = crate::player::play_stream(
-        device.as_deref(),
-        src_rate,
-        playback_finished(app.clone()),
-    )?;
+    let (player, sink) =
+        crate::player::play_stream(device.as_deref(), src_rate, playback_finished(app.clone()))?;
     let stopped = sink.stopped_flag();
     if let Ok(mut guard) = state.player.lock() {
         *guard = Some(player);
@@ -572,11 +561,7 @@ fn playback_finished(app: AppHandle) -> impl FnOnce() + Send + 'static {
 }
 
 #[tauri::command(async)]
-pub fn play_audio(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<(), String> {
+pub fn play_audio(app: AppHandle, state: State<'_, AppState>, path: String) -> Result<(), String> {
     play_audio_inner(&app, &state, &path, false, None)
 }
 
@@ -588,8 +573,7 @@ pub fn stop_audio(app: AppHandle, state: State<'_, AppState>) {
 
 /// Shortcut helpers used by the settings command and startup registration.
 pub(crate) fn parse_shortcut(label: &str, accelerator: &str) -> Result<Shortcut, String> {
-    Shortcut::from_str(accelerator)
-        .map_err(|e| format!("{label}「{accelerator}」无效: {e}"))
+    Shortcut::from_str(accelerator).map_err(|e| format!("{label}「{accelerator}」无效: {e}"))
 }
 
 /// Register the record and send global shortcuts, rejecting a conflict where both are

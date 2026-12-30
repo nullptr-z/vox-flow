@@ -21,7 +21,7 @@ use rcgen::{
     KeyUsagePurpose,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::{transcribe_cached, AppState};
 
@@ -344,19 +344,26 @@ async fn transcribe_handler(
     let started = Instant::now();
     let result =
         tokio::task::spawn_blocking(move || -> Result<crate::stt::Transcription, String> {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let state = app.state::<AppState>();
-        let language = state
-            .settings
-            .lock()
-            .map(|s| s.language.clone())
-            .unwrap_or_else(|_| "zh".to_string());
+            let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let state = app.state::<AppState>();
+            let language = state
+                .settings
+                .lock()
+                .map(|s| s.language.clone())
+                .unwrap_or_else(|_| "zh".to_string());
             transcribe_cached(&app, &state, &samples, rate, &language, duration)
-    })
-    .await;
+        })
+        .await;
 
     match result {
         Ok(Ok(transcription)) => {
+            // The phone page and the desktop are two views of the same
+            // transcription. Send the full result (including the correction
+            // trace) to the desktop so it can append the text, update review
+            // candidates, and apply the usual auto-copy/playback settings.
+            if !transcription.text.trim().is_empty() {
+                let _ = ctx.app.emit("mobile-transcription", &transcription);
+            }
             let needs_review = transcription
                 .correction
                 .as_ref()
@@ -388,11 +395,11 @@ async fn transcribe_handler(
                 })
                 .unwrap_or_default();
             Json(serde_json::json!({
-                "text": transcription.text,
-            "ms": started.elapsed().as_millis() as u64,
-                "needs_review": needs_review,
-                "reviews": reviews,
-        }))
+                    "text": transcription.text,
+                "ms": started.elapsed().as_millis() as u64,
+                    "needs_review": needs_review,
+                    "reviews": reviews,
+            }))
             .into_response()
         }
         Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),

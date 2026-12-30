@@ -80,9 +80,8 @@ const ZIPVOICE_LEXICON_EN_SHA256: &str =
     "8b67ae549a465eee78f92ecb74644ad90c3c58ce65f19c68baf85878a10ef73a";
 const ZIPVOICE_LEXICON_EN_URL: &str =
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/lexicon-en-us.txt";
-const ZIPVOICE_TOTAL_DOWNLOAD: u64 = ZIPVOICE_ARCHIVE_SIZE
-    + ZIPVOICE_VOCODER_SIZE
-    + ZIPVOICE_LEXICON_EN_SIZE;
+const ZIPVOICE_TOTAL_DOWNLOAD: u64 =
+    ZIPVOICE_ARCHIVE_SIZE + ZIPVOICE_VOCODER_SIZE + ZIPVOICE_LEXICON_EN_SIZE;
 
 const QWEN3TTS_TOKENIZER_SIZE: u64 = 291_150_624;
 const QWEN3TTS_TOKENIZER_SHA256: &str =
@@ -109,11 +108,9 @@ const SENSEVOICE_URLS: &[&str] = &[
 const SENSEVOICE_TOTAL_DOWNLOAD: u64 = SENSEVOICE_MODEL_SIZE + SENSEVOICE_TOKENS_SIZE;
 
 const ZH_LM_MODEL_SIZE: u64 = 103_551_774;
-const ZH_LM_MODEL_SHA256: &str =
-    "231bfd71483eaa0485aa8142f086f6d5bd1fe53a7e36395d05d88893a1b9642a";
+const ZH_LM_MODEL_SHA256: &str = "231bfd71483eaa0485aa8142f086f6d5bd1fe53a7e36395d05d88893a1b9642a";
 const ZH_LM_VOCAB_SIZE: u64 = 109_540;
-const ZH_LM_VOCAB_SHA256: &str =
-    "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c";
+const ZH_LM_VOCAB_SHA256: &str = "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c";
 const ZH_LM_BASE_URLS: &[&str] = &[
     "https://hf-mirror.com/onnx-community/chinese-roberta-wwm-ext-ONNX/resolve/main/",
     "https://huggingface.co/onnx-community/chinese-roberta-wwm-ext-ONNX/resolve/main/",
@@ -264,7 +261,9 @@ pub fn find_sensevoice(app: &AppHandle) -> Option<PathBuf> {
 /// Locate a downloaded hotword lexicon file (e.g. `wow.txt`) under
 /// `models/hotwords/` in the app data dir, resources, or dev checkout.
 fn zh_lm_dir_valid(dir: &Path) -> bool {
-    crate::zh_lm::MODEL_FILES.iter().all(|f| dir.join(f).is_file())
+    crate::zh_lm::MODEL_FILES
+        .iter()
+        .all(|f| dir.join(f).is_file())
 }
 
 /// Locate the downloaded Chinese sentence-correction model directory.
@@ -401,8 +400,7 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
     out.push(ModelFileInfo {
         id: "zh_lm".to_string(),
         label: "整句同音纠错模型（可选）".to_string(),
-        note: "约 99MB · 结合整句上下文修正同音错字；开启「整句纠错」开关时自动下载"
-            .to_string(),
+        note: "约 99MB · 结合整句上下文修正同音错字；开启「整句纠错」开关时自动下载".to_string(),
         group: "转写纠错".to_string(),
         required: false,
         default_download: false,
@@ -478,7 +476,9 @@ fn file_sha256(path: &Path) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1024 * 1024];
     loop {
-        let n = file.read(&mut buf).map_err(|e| format!("读取文件失败: {e}"))?;
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("读取文件失败: {e}"))?;
         if n == 0 {
             break;
         }
@@ -636,7 +636,12 @@ fn download_from_mirrors(
     Err(last_err)
 }
 
-fn verify_file(path: &Path, expected_size: u64, expected_sha: &str, label: &str) -> Result<(), String> {
+fn verify_file(
+    path: &Path,
+    expected_size: u64,
+    expected_sha: &str,
+    label: &str,
+) -> Result<(), String> {
     let size = path
         .metadata()
         .map(|m| m.len())
@@ -921,7 +926,13 @@ fn download_qwen3tts(app: &AppHandle) -> Result<(), String> {
             name,
         )?;
         let check_percent = if index == 0 { 19 } else { 99 };
-        emit_progress(app, id, "progress", check_percent, &format!("正在校验 {name}…"));
+        emit_progress(
+            app,
+            id,
+            "progress",
+            check_percent,
+            &format!("正在校验 {name}…"),
+        );
         if let Err(e) = verify_file(&tmp, *size, sha, name) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -977,7 +988,13 @@ fn download_sensevoice(app: &AppHandle) -> Result<(), String> {
             name,
         )?;
         let check_percent = if index == 0 { 99 } else { 100 };
-        emit_progress(app, id, "progress", check_percent, &format!("正在校验 {name}…"));
+        emit_progress(
+            app,
+            id,
+            "progress",
+            check_percent,
+            &format!("正在校验 {name}…"),
+        );
         if let Err(e) = verify_file(&tmp, *size, sha, name) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -997,13 +1014,7 @@ fn download_zh_lm(app: &AppHandle) -> Result<(), String> {
     let dir = models_dir(app)?.join("zh-lm");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
     let id = "zh_lm";
-    emit_progress(
-        app,
-        id,
-        "start",
-        0,
-        "正在下载中文句子纠错模型（约 99MB）…",
-    );
+    emit_progress(app, id, "start", 0, "正在下载中文句子纠错模型（约 99MB）…");
     let parts: [(&str, &str, u64, &str); 2] = [
         (
             crate::zh_lm::MODEL_FILE,
@@ -1035,7 +1046,13 @@ fn download_zh_lm(app: &AppHandle) -> Result<(), String> {
             name,
         )?;
         let check_percent = if index == 0 { 99 } else { 100 };
-        emit_progress(app, id, "progress", check_percent, &format!("正在校验 {name}…"));
+        emit_progress(
+            app,
+            id,
+            "progress",
+            check_percent,
+            &format!("正在校验 {name}…"),
+        );
         if let Err(e) = verify_file(&tmp, *size, sha, name) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -1060,13 +1077,7 @@ fn download_hotword(app: &AppHandle, pack: &crate::hotwords::HotwordPack) -> Res
     let dir = models_dir(app)?.join("hotwords");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建热词目录失败: {e}"))?;
     let id = format!("hotword:{}", pack.id);
-    emit_progress(
-        app,
-        &id,
-        "start",
-        0,
-        &format!("正在下载{}…", pack.label),
-    );
+    emit_progress(app, &id, "start", 0, &format!("正在下载{}…", pack.label));
     let tmp = dir.join(format!("{}.part", pack.file_name));
     let urls: Vec<String> = pack.urls.iter().map(|u| u.to_string()).collect();
     download_from_mirrors(app, &id, &urls, &tmp, 0, pack.size_hint, pack.file_name)?;
@@ -1122,11 +1133,9 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
         return download_piper(app, id, preset_id);
     }
     if let Some(pack_id) = id.strip_prefix("hotword:") {
-        let pack = crate::hotwords::pack(pack_id)
-            .ok_or_else(|| format!("未知热词包: {pack_id}"))?;
+        let pack =
+            crate::hotwords::pack(pack_id).ok_or_else(|| format!("未知热词包: {pack_id}"))?;
         return download_hotword(app, pack);
     }
     Err(format!("未知模型: {id}"))
 }
-
-

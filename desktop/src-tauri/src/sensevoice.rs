@@ -216,11 +216,8 @@ impl Engine {
             return Ok(String::new());
         }
         let feat_dim = NUM_MELS * self.window_size;
-        let x = Tensor::from_array((
-            vec![1i64, num_frames as i64, feat_dim as i64],
-            features,
-        ))
-        .map_err(|e| format!("构造 SenseVoice 输入失败: {e}"))?;
+        let x = Tensor::from_array((vec![1i64, num_frames as i64, feat_dim as i64], features))
+            .map_err(|e| format!("构造 SenseVoice 输入失败: {e}"))?;
         let x_length = Tensor::from_array((vec![1i64], vec![num_frames as i32]))
             .map_err(|e| format!("构造输入长度失败: {e}"))?;
         let lang = Tensor::from_array((vec![1i64], vec![self.lang_id(language)]))
@@ -328,8 +325,8 @@ fn parse_float_vec(s: &str, name: &str) -> Result<Vec<f32>, String> {
 
 fn read_tokens(path: &Path) -> Result<Vec<String>, String> {
     use std::io::BufRead;
-    let file = std::fs::File::open(path)
-        .map_err(|e| format!("打开 {} 失败: {e}", path.display()))?;
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("打开 {} 失败: {e}", path.display()))?;
     let reader = std::io::BufReader::new(file);
     let mut entries: Vec<(usize, String)> = Vec::new();
     let mut max_id = 0usize;
@@ -564,8 +561,26 @@ fn is_cjk(ch: char) -> bool {
 fn is_fullwidth_punct(ch: char) -> bool {
     matches!(
         ch,
-        '，' | '。' | '！' | '？' | '；' | '：' | '、' | '（' | '）' | '【' | '】'
-            | '《' | '》' | '「' | '」' | '『' | '』' | '“' | '”' | '…' | '—'
+        '，' | '。'
+            | '！'
+            | '？'
+            | '；'
+            | '：'
+            | '、'
+            | '（'
+            | '）'
+            | '【'
+            | '】'
+            | '《'
+            | '》'
+            | '「'
+            | '」'
+            | '『'
+            | '』'
+            | '“'
+            | '”'
+            | '…'
+            | '—'
     )
 }
 
@@ -670,14 +685,7 @@ pub fn transcribe_file(
     }
     let (mono, rate) = crate::stt::decode_mono(audio_path)?;
     let duration = mono.len() as f64 / rate as f64;
-    transcribe_samples(
-        engine,
-        &mono,
-        rate,
-        language,
-        duration,
-        cancel,
-    )
+    transcribe_samples(engine, &mono, rate, language, duration, cancel)
 }
 
 #[cfg(test)]
@@ -755,13 +763,8 @@ mod tests {
                 continue;
             }
             let t0 = Instant::now();
-            let res = transcribe_file(
-                &mut engine,
-                &path,
-                "zh",
-                None,
-            )
-            .expect("sensevoice transcribe");
+            let res =
+                transcribe_file(&mut engine, &path, "zh", None).expect("sensevoice transcribe");
             println!(
                 "{}: {:.2}s -> [{}]",
                 name,

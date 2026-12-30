@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::{
-    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State,
-};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State};
 
 use crate::audio_cmds::register_shortcuts;
 use crate::settings::Settings;
@@ -196,10 +194,7 @@ fn set_expanded_window(
         let _ = win.center();
         resized?;
     } else {
-        let saved = slot
-            .lock()
-            .map_err(|_| "窗口状态异常".to_string())?
-            .take();
+        let saved = slot.lock().map_err(|_| "窗口状态异常".to_string())?.take();
         let Some(saved) = saved else {
             return Ok(());
         };
@@ -442,8 +437,7 @@ pub fn mobile_qr(text: String) -> Result<String, String> {
     if text.is_empty() || text.len() > 1024 {
         return Err("链接过长或为空，无法生成二维码".to_string());
     }
-    let code = qrcode::QrCode::new(text.as_bytes())
-        .map_err(|e| format!("生成二维码失败: {e}"))?;
+    let code = qrcode::QrCode::new(text.as_bytes()).map_err(|e| format!("生成二维码失败: {e}"))?;
     let svg = code
         .render::<qrcode::render::svg::Color>()
         .min_dimensions(200, 200)

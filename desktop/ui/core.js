@@ -44,6 +44,9 @@ const state = {
   listening: false,
   outputPath: null,
   lastCorrection: null,
+  // Character range occupied by the latest transcription in the textarea.
+  lastCorrectionBaseChar: 0,
+  lastCorrectionInserted: "",
   // Character offsets into the textarea. Kept across continuous appends.
   pendingReviews: [],
   recTimer: null,

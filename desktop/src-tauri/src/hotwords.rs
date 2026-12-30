@@ -322,11 +322,7 @@ pub fn resolve(app: &AppHandle, ids: &[String], custom: &[String]) -> Arc<Hotwor
 
 /// Assemble prompt terms (custom words only) and the post-decode glossary
 /// (full pack lexicons plus custom words).
-fn build_set(
-    custom: &[String],
-    pack_terms: Vec<String>,
-    general_terms: Vec<String>,
-) -> HotwordSet {
+fn build_set(custom: &[String], pack_terms: Vec<String>, general_terms: Vec<String>) -> HotwordSet {
     let mut prompt_terms = Vec::new();
     let mut prompt_used = 0usize;
     for term in custom {
@@ -354,8 +350,7 @@ mod tests {
             "以下是一段中文普通话语音，可能会提到霜之哀伤、灰烬使者、埃辛诺斯战刃、纳斯利亚堡等词语。"
         );
         assert!(!prompt.contains("请") && !prompt.contains("正确"));
-        let listed: String = ["霜之哀伤", "灰烬使者", "埃辛诺斯战刃", "纳斯利亚堡"]
-            .join("、");
+        let listed: String = ["霜之哀伤", "灰烬使者", "埃辛诺斯战刃", "纳斯利亚堡"].join("、");
         assert!(listed.chars().count() <= PROMPT_TERM_CHAR_BUDGET);
     }
 
@@ -368,10 +363,7 @@ mod tests {
         // Pack terms must never enter Whisper's prompt.
         assert_eq!(set.prompt_terms, vec!["纳斯利亚堡".to_string()]);
         // They still participate in post-decode fuzzy correction.
-        assert_eq!(
-            set.glossary.match_window("双之哀伤"),
-            Some("霜之哀伤")
-        );
+        assert_eq!(set.glossary.match_window("双之哀伤"), Some("霜之哀伤"));
     }
 
     #[test]

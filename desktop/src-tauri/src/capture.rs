@@ -108,23 +108,21 @@ mod platform {
         kAudioAggregateDeviceIsPrivateKey, kAudioAggregateDeviceIsStackedKey,
         kAudioAggregateDeviceMainSubDeviceKey, kAudioAggregateDeviceNameKey,
         kAudioAggregateDeviceSubDeviceListKey, kAudioAggregateDeviceTapAutoStartKey,
-        kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey, kAudioDevicePropertyDeviceUID,
-        kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyElementMain,
-        kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject, kAudioSubDeviceUIDKey,
-        kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey, kAudioTapPropertyFormat,
-        AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID,
-        AudioDeviceStart, AudioDeviceStop, AudioHardwareCreateAggregateDevice,
-        AudioHardwareDestroyAggregateDevice, AudioObjectGetPropertyData,
-        AudioObjectPropertyAddress, AudioObjectID, CATapDescription, CATapMuteBehavior,
+        kAudioAggregateDeviceTapListKey, kAudioAggregateDeviceUIDKey,
+        kAudioDevicePropertyDeviceUID, kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
+        kAudioSubDeviceUIDKey, kAudioSubTapDriftCompensationKey, kAudioSubTapUIDKey,
+        kAudioTapPropertyFormat, AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID,
+        AudioDeviceIOProcID, AudioDeviceStart, AudioDeviceStop, AudioHardwareCreateAggregateDevice,
+        AudioHardwareDestroyAggregateDevice, AudioObjectGetPropertyData, AudioObjectID,
+        AudioObjectPropertyAddress, CATapDescription, CATapMuteBehavior,
     };
     use objc2_core_audio_types::{
-        kAudioFormatFlagIsFloat, kAudioFormatLinearPCM, AudioBufferList, AudioStreamBasicDescription,
-        AudioTimeStamp,
+        kAudioFormatFlagIsFloat, kAudioFormatLinearPCM, AudioBufferList,
+        AudioStreamBasicDescription, AudioTimeStamp,
     };
     use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
-    use objc2_foundation::{
-        NSArray, NSMutableDictionary, NSNumber, NSCopying, NSString,
-    };
+    use objc2_foundation::{NSArray, NSCopying, NSMutableDictionary, NSNumber, NSString};
 
     type CreateProcessTapFn =
         unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut AudioObjectID) -> i32;
@@ -365,7 +363,10 @@ mod platform {
         // Global tap of all processes (excluding none), mono mixdown, still audible.
         let desc = unsafe {
             let exclude = NSArray::<NSNumber>::array();
-            CATapDescription::initMonoGlobalTapButExcludeProcesses(CATapDescription::alloc(), &exclude)
+            CATapDescription::initMonoGlobalTapButExcludeProcesses(
+                CATapDescription::alloc(),
+                &exclude,
+            )
         };
         unsafe {
             desc.setName(&NSString::from_str("Vox Flow Corpus"));
@@ -432,9 +433,7 @@ mod platform {
         let taps = NSArray::<AnyObject>::from_retained_slice(&[tap_entry_any]);
         set_dict_obj(&agg, kAudioAggregateDeviceTapListKey, taps.into());
 
-        let cf_dict = unsafe {
-            &*(Retained::as_ptr(&agg) as *const CFDictionary)
-        };
+        let cf_dict = unsafe { &*(Retained::as_ptr(&agg) as *const CFDictionary) };
         let mut aggregate_id: AudioObjectID = 0;
         let status = unsafe {
             AudioHardwareCreateAggregateDevice(cf_dict, NonNull::from(&mut aggregate_id))
@@ -562,9 +561,7 @@ mod platform {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use wasapi::{
-        DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat,
-    };
+    use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 
     pub fn available() -> bool {
         true
@@ -590,9 +587,7 @@ mod platform {
                 (Ok(SampleType::Int), 16) => Ok(Self::I16),
                 (Ok(SampleType::Int), 24) => Ok(Self::I24),
                 (Ok(SampleType::Int), 32) => Ok(Self::I32),
-                (Ok(kind), bits) => Err(format!(
-                    "不支持的输出音频采样格式（{kind:?} {bits} 位）"
-                )),
+                (Ok(kind), bits) => Err(format!("不支持的输出音频采样格式（{kind:?} {bits} 位）")),
                 (Err(e), _) => Err(format!("不支持的输出音频格式: {e}")),
             }
         }
@@ -660,8 +655,8 @@ mod platform {
     ) -> Result<(Vec<f32>, u32), String> {
         let mut ready_sent = false;
         let result = (|| -> Result<(Vec<f32>, u32), String> {
-            let enumerator = DeviceEnumerator::new()
-                .map_err(|e| format!("初始化系统音频设备枚举失败: {e}"))?;
+            let enumerator =
+                DeviceEnumerator::new().map_err(|e| format!("初始化系统音频设备枚举失败: {e}"))?;
             let device = enumerator
                 .get_default_device(Direction::Render)
                 .map_err(|e| format!("找不到默认音频输出设备: {e}"))?;
@@ -756,8 +751,8 @@ mod platform {
     ) -> Result<(), String> {
         let mut ready_sent = false;
         let result = (|| -> Result<(), String> {
-            let enumerator = DeviceEnumerator::new()
-                .map_err(|e| format!("初始化系统音频设备枚举失败: {e}"))?;
+            let enumerator =
+                DeviceEnumerator::new().map_err(|e| format!("初始化系统音频设备枚举失败: {e}"))?;
             let device = enumerator
                 .get_default_device(Direction::Render)
                 .map_err(|e| format!("找不到默认音频输出设备: {e}"))?;

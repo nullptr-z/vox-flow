@@ -19,6 +19,11 @@ pub struct RecallDrop {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub prior_score: i32,
+    /// Character span in `source_text`, when produced by a traced generator.
+    #[serde(default)]
+    pub start: usize,
+    #[serde(default)]
+    pub end: usize,
     /// Rank before truncation (1-based).
     pub recall_rank: usize,
     pub reason: String,
@@ -63,6 +68,10 @@ pub struct TraceCandidate {
     pub model_gain: f32,
     pub context_supported: bool,
     pub recall_rank: usize,
+    /// Minimum utility required for automatic application.  Keeping it in the
+    /// eval trace lets a frozen-candidate rerun preserve the original decision
+    /// boundary instead of silently resetting it to zero.
+    pub decision_threshold: f32,
     pub evidence: ScoreEvidence,
     pub selected: bool,
 }
@@ -108,6 +117,134 @@ pub struct CorrectionGroup {
     pub candidates: Vec<TraceCandidate>,
 }
 
+/// One read-only candidate-lifecycle event for evaluation diagnostics.
+///
+/// It is only collected in explicit diagnostics mode.  Normal UI traces keep
+/// their existing compact shape and must not grow by logging every rejected
+/// model candidate.
+#[derive(Clone, Debug, Serialize)]
+pub struct CandidateEvent {
+    pub round: usize,
+    pub start: usize,
+    pub end: usize,
+    pub replacement: String,
+    pub candidate_source: String,
+    /// One of `not_generated`, `admission_rejected`, `top_k_truncated`,
+    /// `score_rejected`, `overlap_lost`, `selected_demoted_review`,
+    /// `auto_correct`.
+    pub stage: String,
+    pub accepted: bool,
+    pub reason: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_gain: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<ScoreEvidence>,
+}
+
+impl CandidateEvent {
+    pub fn new(
+        round: usize,
+        start: usize,
+        end: usize,
+        replacement: impl Into<String>,
+        candidate_source: impl Into<String>,
+        stage: impl Into<String>,
+        accepted: bool,
+        reason: impl Into<String>,
+    ) -> Self {
+        Self {
+            round,
+            start,
+            end,
+            replacement: replacement.into(),
+            candidate_source: candidate_source.into(),
+            stage: stage.into(),
+            accepted,
+            reason: reason.into(),
+            model_gain: None,
+            evidence: None,
+        }
+    }
+
+    pub fn with_evidence(mut self, model_gain: f32, evidence: ScoreEvidence) -> Self {
+        self.model_gain = Some(model_gain);
+        self.evidence = Some(evidence);
+        self
+    }
+}
+
+/// Diagnostic-only sink.  Cloning is intentionally avoided: normal correction
+/// paths hold a disabled sink and never serialize candidate rejection noise.
+#[derive(Default)]
+pub(crate) struct LifecycleLog {
+    pub enabled: bool,
+    pub round: usize,
+    pub events: Vec<CandidateEvent>,
+}
+
+impl LifecycleLog {
+    pub fn enabled(round: usize) -> Self {
+        Self {
+            enabled: true,
+            round,
+            events: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, event: CandidateEvent) {
+        if self.enabled {
+            self.events.push(event);
+        }
+    }
+
+    pub fn record(
+        &mut self,
+        start: usize,
+        end: usize,
+        replacement: impl Into<String>,
+        candidate_source: impl Into<String>,
+        stage: impl Into<String>,
+        accepted: bool,
+        reason: impl Into<String>,
+    ) {
+        let event = CandidateEvent::new(
+            self.round,
+            start,
+            end,
+            replacement,
+            candidate_source,
+            stage,
+            accepted,
+            reason,
+        );
+        self.push(event);
+    }
+
+    pub fn record_candidate(
+        &mut self,
+        candidate: &CorrectionCandidate,
+        stage: &str,
+        accepted: bool,
+        reason: &str,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let event = CandidateEvent::new(
+            self.round,
+            candidate.start,
+            candidate.end,
+            candidate.replacement.clone(),
+            candidate.source.as_str(),
+            stage,
+            accepted,
+            reason,
+        )
+        .with_evidence(candidate.model_gain, candidate.evidence.clone());
+        self.events.push(event);
+    }
+}
+
 /// A read-only explanation of the post-ASR correction pass.
 #[derive(Clone, Debug, Serialize)]
 pub struct CorrectionTrace {
@@ -123,6 +260,13 @@ pub struct CorrectionTrace {
     /// cut. This keeps recall and ranking failures distinguishable.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recall_drops: Vec<RecallDrop>,
+    /// Full lifecycle events, present only for an explicit diagnostics run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lifecycle: Vec<CandidateEvent>,
+    /// Context used for scoring when an eval-only frozen-candidate experiment
+    /// deliberately differs from `source_text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_text: Option<String>,
 }
 
 impl CorrectionTrace {
@@ -142,6 +286,7 @@ pub(crate) struct CandidateSelection {
     /// Spans whose selected candidate was demoted to needs_review.
     pub review_spans: Vec<(usize, usize)>,
     pub recall_drops: Vec<RecallDrop>,
+    pub lifecycle: Vec<CandidateEvent>,
 }
 
 impl CorrectionTrace {
@@ -149,6 +294,15 @@ impl CorrectionTrace {
         asr_text: &str,
         source_text: &str,
         selection: CandidateSelection,
+    ) -> Self {
+        Self::from_selection_context(asr_text, source_text, selection, None)
+    }
+
+    pub(crate) fn from_selection_context(
+        asr_text: &str,
+        source_text: &str,
+        selection: CandidateSelection,
+        context_text: Option<String>,
     ) -> Self {
         let chars: Vec<char> = source_text.chars().collect();
         let mut groups: Vec<CorrectionGroup> = Vec::new();
@@ -213,6 +367,7 @@ impl CorrectionTrace {
                 model_gain: cand.model_gain,
                 context_supported: cand.context_supported,
                 recall_rank: cand.recall_rank,
+                decision_threshold: cand.decision_threshold,
                 evidence: cand.evidence,
                 selected: is_selected,
             });
@@ -278,6 +433,8 @@ impl CorrectionTrace {
             groups,
             decisions,
             recall_drops: selection.recall_drops,
+            lifecycle: selection.lifecycle,
+            context_text,
         }
     }
 }

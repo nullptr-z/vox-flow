@@ -152,7 +152,9 @@ fn extra_model_dirs(app: &AppHandle) -> Vec<PathBuf> {
         candidates.push(dir.join("models/piper-voices"));
     }
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() { candidates.push(dir.join("models/piper-voices")); }
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models/piper-voices"));
+        }
     }
     candidates.push(crate::state::repo_root().join("models/piper-voices"));
     candidates.into_iter().filter(|d| d.is_dir()).collect()
@@ -328,10 +330,7 @@ fn download_with_fallback(
         let _ = std::fs::remove_file(dest);
         match crate::models::curl_download(app, id, &url, dest, done_before, total, label) {
             Ok(()) => {
-                let ok = dest
-                    .metadata()
-                    .map(|m| m.len() > 0)
-                    .unwrap_or(false);
+                let ok = dest.metadata().map(|m| m.len() > 0).unwrap_or(false);
                 if ok {
                     return Ok(());
                 }
@@ -436,10 +435,7 @@ pub fn install_model_file(app: &AppHandle, onnx_path: &Path) -> Result<PiperMode
     }
     let config = read_config(&config_path)?;
 
-    let stem = onnx_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let stem = onnx_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let id = sanitize_id(stem).unwrap_or_else(|| format!("piper-{}", now_millis()));
 
     let root = models_root(app)?;
@@ -497,7 +493,12 @@ pub fn configure_espeak_data(app: &AppHandle) {
     }
     let root = crate::state::repo_root();
     candidates.push(root.join("models"));
-    candidates.push(root.join("desktop").join("src-tauri").join("target").join("debug"));
+    candidates.push(
+        root.join("desktop")
+            .join("src-tauri")
+            .join("target")
+            .join("debug"),
+    );
     for dir in candidates {
         if dir.join("espeak-ng-data").join("phondata").is_file() {
             std::env::set_var("PIPER_ESPEAKNG_DATA_DIRECTORY", &dir);

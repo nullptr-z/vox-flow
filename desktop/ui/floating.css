@@ -41,7 +41,9 @@ body {
   background: rgba(24, 26, 40, 0.88);
   color: #f4f5fb;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 6px 18px rgba(15, 17, 28, 0.35);
+  /* No outer shadow: the window only leaves a 4px transparent margin, so a
+     blurred shadow is clipped by the window bounds and reads as a
+     semi-transparent rectangular frame around the pill. */
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   cursor: pointer;
@@ -198,7 +200,7 @@ body {
 .pill[data-state="recording"] {
   background: linear-gradient(135deg, #e11d48, #be123c);
   border-color: rgba(255, 255, 255, 0.25);
-  box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55), 0 6px 18px rgba(225, 29, 72, 0.4);
+  box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55);
   animation: ring 1.4s ease-out infinite;
 }
 
@@ -225,9 +227,11 @@ body {
 }
 
 @keyframes ring {
-  0% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55), 0 6px 18px rgba(225, 29, 72, 0.4); }
-  70% { box-shadow: 0 0 0 9px rgba(225, 29, 72, 0), 0 6px 18px rgba(225, 29, 72, 0.25); }
-  100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0), 0 6px 18px rgba(225, 29, 72, 0.25); }
+  /* Keep the ring within the 4px transparent margin so it is not clipped
+     into a rectangle by the window edge. */
+  0% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.55); }
+  70% { box-shadow: 0 0 0 4px rgba(225, 29, 72, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0); }
 }
 
 /* Transcribing: amber */

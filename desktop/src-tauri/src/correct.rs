@@ -17,11 +17,21 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+mod eval_diagnostics;
 mod pinyin_util;
 mod trace;
 
-pub(crate) use trace::CandidateSelection;
-pub use trace::{CorrectionTrace, DecisionKind, RecallDrop, ScoreEvidence};
+pub(crate) use eval_diagnostics::{OracleEdit, OracleMode};
+use eval_diagnostics::correct_with_model_impl;
+pub(crate) use trace::{CandidateSelection, LifecycleLog};
+
+pub use eval_diagnostics::{
+    correct_with_frozen_candidates_diagnostics, correct_with_model_diagnostics,
+    correct_with_oracle_diagnostics,
+};
+pub use trace::{
+    CandidateEvent, CorrectionTrace, DecisionKind, RecallDrop, ScoreEvidence,
+};
 
 use jieba_rs::{Jieba, TokenizeMode};
 use pinyin::ToPinyin;
@@ -240,7 +250,11 @@ fn is_common_three_char_term(term: &str) -> bool {
 ///   `排面行` → `拍卖行`, or with one homophone slip for 3-character terms;
 /// - common 3-character pack terms (present in jieba with a reasonable
 ///   frequency) may match with **one** near-pinyin syllable only, never pure
-///   homophones, so everyday phrases like 实验时 are left alone.
+///   homophones, so everyday phrases like 实验时 are left alone;
+/// - rare 3-character pack terms may match with one homophone slip only when
+///   at least two characters are unchanged. A preferred (canonical) term may
+///   additionally match a pure exact-tone homophone with one unchanged
+///   character (`无线符` → `无限服`).
 ///
 /// Relaxed matching also refuses to rewrite spans that are already known
 /// dictionary words.
@@ -778,7 +792,17 @@ impl Glossary {
         recent: &[String],
         right: &str,
     ) -> Vec<GlossaryMatch<'a>> {
-        self.match_window_candidates_impl(window, recent, right, false, None)
+        self.match_window_candidates_impl(
+            window,
+            recent,
+            right,
+            false,
+            None,
+            None,
+            0,
+            0,
+            MAX_WINDOW_CANDIDATES,
+        )
     }
 
     /// Candidate library for the contextual model. In addition to the
@@ -791,7 +815,17 @@ impl Glossary {
         recent: &[String],
         right: &str,
     ) -> Vec<GlossaryMatch<'a>> {
-        self.match_window_candidates_impl(window, recent, right, true, None)
+        self.match_window_candidates_impl(
+            window,
+            recent,
+            right,
+            true,
+            None,
+            None,
+            0,
+            0,
+            MAX_WINDOW_CANDIDATES,
+        )
     }
 
     /// Like [`Self::match_window_model_candidates`], but records lexicon
@@ -802,8 +836,22 @@ impl Glossary {
         recent: &[String],
         right: &str,
         drops: &mut Vec<RecallDrop>,
+        lifecycle: Option<&mut LifecycleLog>,
+        span_start: usize,
+        span_end: usize,
+        top_k_limit: usize,
     ) -> Vec<GlossaryMatch<'a>> {
-        self.match_window_candidates_impl(window, recent, right, true, Some(drops))
+        self.match_window_candidates_impl(
+            window,
+            recent,
+            right,
+            true,
+            Some(drops),
+            lifecycle,
+            span_start,
+            span_end,
+            top_k_limit,
+        )
     }
 
     fn match_window_candidates_impl<'a>(
@@ -813,6 +861,10 @@ impl Glossary {
         right: &str,
         include_common_homophones: bool,
         mut drops: Option<&mut Vec<RecallDrop>>,
+        mut lifecycle: Option<&mut LifecycleLog>,
+        span_start: usize,
+        span_end: usize,
+        top_k_limit: usize,
     ) -> Vec<GlossaryMatch<'a>> {
         if self.is_empty() {
             return Vec::new();
@@ -828,6 +880,17 @@ impl Glossary {
         let exact_alternate =
             self.protected_terms.contains(window) && self.has_preferred_same_pinyin(window);
         if self.protected_terms.contains(window) && !exact_alternate {
+            if let Some(log) = lifecycle.as_deref_mut() {
+                log.record(
+                    span_start,
+                    span_end,
+                    "",
+                    CandidateSource::Glossary.as_str(),
+                    "admission_rejected",
+                    false,
+                    "exact_glossary_term_protected",
+                );
+            }
             return Vec::new();
         }
         let protected_ranges = self.proper_protected_ranges(&wchars);
@@ -852,14 +915,36 @@ impl Glossary {
                             .zip(tchars.iter())
                             .filter(|(w, t)| w != t)
                             .count();
-                        if (1..=MAX_GLOSSARY_DIFFS).contains(&diffs)
-                            && Self::preserves_protected_ranges(
+                        if (1..=MAX_GLOSSARY_DIFFS).contains(&diffs) {
+                            if Self::preserves_protected_ranges(
                                 &wchars,
                                 &tchars,
                                 &prefix_protected_ranges,
-                            )
-                        {
-                            candidates.push((term, MatchKind::Strict));
+                            ) {
+                                candidates.push((term, MatchKind::Strict));
+                            } else if let Some(log) = lifecycle.as_deref_mut() {
+                                log.record(
+                                    span_start,
+                                    span_end,
+                                    term,
+                                    CandidateSource::Glossary.as_str(),
+                                    "admission_rejected",
+                                    false,
+                                    "protected_range",
+                                );
+                            }
+                        } else if diffs > 0 {
+                            if let Some(log) = lifecycle.as_deref_mut() {
+                                log.record(
+                                    span_start,
+                                    span_end,
+                                    term,
+                                    CandidateSource::Glossary.as_str(),
+                                    "admission_rejected",
+                                    false,
+                                    "too_many_character_differences",
+                                );
+                            }
                         }
                     }
                 }
@@ -883,21 +968,68 @@ impl Glossary {
             ] {
                 for term in terms {
                     if window_is_word && !self.general_terms.contains(term) {
+                        if let Some(log) = lifecycle.as_deref_mut() {
+                            if loggable_admission_rejection(window, term) {
+                                log.record(
+                                    span_start,
+                                    span_end,
+                                    term,
+                                    CandidateSource::Glossary.as_str(),
+                                    "admission_rejected",
+                                    false,
+                                    "known_word_not_general_vocabulary",
+                                );
+                            }
+                        }
                         continue;
                     }
                     let general = self.general_terms.contains(term);
                     let tchars: Vec<char> = term.chars().collect();
+                    let canonical = self
+                        .canonical_by_key
+                        .get(&pinyin_key(&tchars).unwrap_or_default())
+                        .map_or(false, |preferred| preferred == term);
                     if !Self::relaxed_candidate_allowed(
                         &wchars,
                         term,
                         kind,
                         allow_homophone,
                         general,
-                    ) || !Self::preserves_protected_ranges(
+                        canonical,
+                    ) {
+                        if let Some(log) = lifecycle.as_deref_mut() {
+                            if loggable_admission_rejection(window, term) {
+                                log.record(
+                                    span_start,
+                                    span_end,
+                                    term,
+                                    CandidateSource::Glossary.as_str(),
+                                    "admission_rejected",
+                                    false,
+                                    "relaxed_rule_rejected",
+                                );
+                            }
+                        }
+                        continue;
+                    }
+                    if !Self::preserves_protected_ranges(
                         &wchars,
                         &tchars,
                         &prefix_protected_ranges,
                     ) {
+                        if let Some(log) = lifecycle.as_deref_mut() {
+                            if loggable_admission_rejection(window, term) {
+                                log.record(
+                                    span_start,
+                                    span_end,
+                                    term,
+                                    CandidateSource::Glossary.as_str(),
+                                    "admission_rejected",
+                                    false,
+                                    "protected_range",
+                                );
+                            }
+                        }
                         continue;
                     }
                     candidates.push((term, kind));
@@ -922,14 +1054,38 @@ impl Glossary {
                         continue;
                     };
                     let tchars: Vec<char> = term.chars().collect();
-                    if Self::constrained_near_match(&wchars, &tchars).is_some()
-                        && Self::preserves_protected_ranges(
+                    if Self::constrained_near_match(&wchars, &tchars).is_some() {
+                        if Self::preserves_protected_ranges(
                             &wchars,
                             &tchars,
                             &prefix_protected_ranges,
-                        )
-                    {
-                        candidates.push((term.as_str(), MatchKind::NearPhrase));
+                        ) {
+                            candidates.push((term.as_str(), MatchKind::NearPhrase));
+                        } else if let Some(log) = lifecycle.as_deref_mut() {
+                            if loggable_admission_rejection(window, term) {
+                                log.record(
+                                    span_start,
+                                    span_end,
+                                    term,
+                                    CandidateSource::Glossary.as_str(),
+                                    "admission_rejected",
+                                    false,
+                                    "protected_range",
+                                );
+                            }
+                        }
+                    } else if let Some(log) = lifecycle.as_deref_mut() {
+                        if loggable_admission_rejection(window, term) {
+                            log.record(
+                                span_start,
+                                span_end,
+                                term,
+                                CandidateSource::Glossary.as_str(),
+                                "admission_rejected",
+                                false,
+                                "near_pinyin_rule_rejected",
+                            );
+                        }
                     }
                 }
             }
@@ -951,6 +1107,17 @@ impl Glossary {
         for (term, kind) in unique {
             let tchars: Vec<char> = term.chars().collect();
             if self.candidate_has_particle_boundary(&wchars, &tchars, &protected_ranges, right) {
+                if let Some(log) = lifecycle.as_deref_mut() {
+                    log.record(
+                        span_start,
+                        span_end,
+                        term,
+                        CandidateSource::Glossary.as_str(),
+                        "admission_rejected",
+                        false,
+                        "particle_boundary",
+                    );
+                }
                 continue;
             }
             let mut score = match_score(&wchars, &tchars) + kind.bonus();
@@ -973,15 +1140,17 @@ impl Glossary {
             });
         }
         scored.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.term.cmp(b.term)));
-        if scored.len() > MAX_WINDOW_CANDIDATES {
+        if scored.len() > top_k_limit {
             if let Some(sink) = drops.as_deref_mut() {
-                for (idx, candidate) in scored.iter().enumerate().skip(MAX_WINDOW_CANDIDATES) {
+                for (idx, candidate) in scored.iter().enumerate().skip(top_k_limit) {
                     sink.push(RecallDrop {
                         window: window.to_string(),
                         text: candidate.term.to_string(),
                         source: CandidateSource::Glossary.as_str().to_string(),
                         kind: Some(candidate.kind.as_str().to_string()),
                         prior_score: candidate.score,
+                        start: span_start,
+                        end: span_end,
                         recall_rank: idx + 1,
                         reason: "top_k".to_string(),
                     });
@@ -990,17 +1159,17 @@ impl Glossary {
             if std::env::var_os("VOX_FLOW_CANDIDATE_LOG").is_some() {
                 let kept: Vec<&str> = scored
                     .iter()
-                    .take(MAX_WINDOW_CANDIDATES)
+                    .take(top_k_limit)
                     .map(|m| m.term)
                     .collect();
                 let dropped: Vec<&str> = scored
                     .iter()
-                    .skip(MAX_WINDOW_CANDIDATES)
+                    .skip(top_k_limit)
                     .map(|m| m.term)
                     .collect();
                 eprintln!("[recall-truncated] window={window} kept={kept:?} dropped={dropped:?}");
             }
-            scored.truncate(MAX_WINDOW_CANDIDATES);
+            scored.truncate(top_k_limit);
         }
         for (idx, candidate) in scored.iter_mut().enumerate() {
             candidate.recall_rank = idx + 1;
@@ -1014,8 +1183,14 @@ impl Glossary {
         kind: MatchKind,
         allow_homophone: bool,
         general: bool,
+        canonical: bool,
     ) -> bool {
-        if !relaxed_match(window, term, allow_homophone, general) {
+        let exact_tone_homophone = kind == MatchKind::RareRelaxed
+            && !general
+            && allow_homophone
+            && canonical
+            && Self::exact_tone_homophone_relaxed(window, term);
+        if !relaxed_match(window, term, allow_homophone, general) && !exact_tone_homophone {
             return false;
         }
         // Rare proper-name pack terms are not dictionary-verified names.
@@ -1023,7 +1198,7 @@ impl Glossary {
         // cannot be reinterpreted as one rare three-character term. General
         // vocabulary packs are different: the contextual model sees the full
         // span and rejects the candidate when the source is more plausible.
-        if kind == MatchKind::RareRelaxed && !general {
+        if kind == MatchKind::RareRelaxed && !general && !exact_tone_homophone {
             let tchars: Vec<char> = term.chars().collect();
             let exact = window
                 .iter()
@@ -1035,6 +1210,34 @@ impl Glossary {
             }
         }
         true
+    }
+
+    /// A narrow three-character rescue for pure exact homophones such as
+    /// `无线符 → 无限服`: every changed syllable must keep both pinyin and
+    /// tone, and at least one character must already match. This deliberately
+    /// excludes tone-changing reinterpretations such as `实验时 → 实验室`.
+    fn exact_tone_homophone_relaxed(window: &[char], term: &str) -> bool {
+        if window.len() != RELAXED_MIN_CHARS {
+            return false;
+        }
+        let tchars: Vec<char> = term.chars().collect();
+        if tchars.len() != window.len() {
+            return false;
+        }
+        let mut exact = 0usize;
+        for (w, t) in window.iter().zip(tchars.iter()) {
+            if w == t {
+                exact += 1;
+                continue;
+            }
+            let (Some(pw), Some(pt)) = (w.to_pinyin(), t.to_pinyin()) else {
+                return false;
+            };
+            if pw.plain() != pt.plain() || tone_of(pw) != tone_of(pt) {
+                return false;
+            }
+        }
+        exact >= 1
     }
 }
 
@@ -1113,6 +1316,25 @@ fn exact_lookup<'a>(span: &str, rules: &[(&'a str, &'a str)]) -> Option<&'a str>
         .iter()
         .find(|(wrong, _)| *wrong == span)
         .map(|(_, right)| *right)
+}
+
+pub(crate) fn fixed_rule_replacement(span: &str, typo_fixes: bool) -> Option<&'static str> {
+    if !typo_fixes {
+        return None;
+    }
+    exact_lookup(span, EXACT_RULES)
+}
+
+pub(crate) fn text_exact_homophone(a: &str, b: &str) -> bool {
+    same_pinyin_text(a, b)
+}
+
+/// Diagnostics should not flood the trace with every unrelated lexicon term
+/// that a window happened to scan.  A rejection is relevant to gold-edit
+/// attribution only when the term is at least a same/near-pinyin alternative.
+fn loggable_admission_rejection(window: &str, term: &str) -> bool {
+    let profile = pinyin_profile(window, term);
+    profile.changed > 0 && profile.other == 0
 }
 
 /// Where a correction candidate came from. `ExactTypo` and `Glossary` are
@@ -1338,6 +1560,37 @@ pub(crate) fn propose_corrections_with_drops(
     recent: &[String],
     drops: &mut Vec<RecallDrop>,
 ) -> Vec<CorrectionCandidate> {
+    propose_corrections_impl(text, typo_fixes, glossary, recent, drops, None)
+}
+
+/// Diagnostic variant that records hard admission rejections in addition to
+/// the ordinary candidate list.  It returns exactly the same candidates.
+pub(crate) fn propose_corrections_diagnostics(
+    text: &str,
+    typo_fixes: bool,
+    glossary: Option<&Glossary>,
+    recent: &[String],
+    drops: &mut Vec<RecallDrop>,
+    lifecycle: &mut LifecycleLog,
+) -> Vec<CorrectionCandidate> {
+    propose_corrections_impl(
+        text,
+        typo_fixes,
+        glossary,
+        recent,
+        drops,
+        Some(lifecycle),
+    )
+}
+
+fn propose_corrections_impl(
+    text: &str,
+    typo_fixes: bool,
+    glossary: Option<&Glossary>,
+    recent: &[String],
+    drops: &mut Vec<RecallDrop>,
+    mut lifecycle: Option<&mut LifecycleLog>,
+) -> Vec<CorrectionCandidate> {
     let normalized = normalize_alnum_numerals(text);
     let text = normalized.as_str();
     if text.is_empty() || !text.chars().any(is_han) {
@@ -1372,6 +1625,17 @@ pub(crate) fn propose_corrections_with_drops(
         let inside_protected =
             protected.get(start_char).copied().unwrap_or(false) && protected_end.is_none();
         if inside_protected {
+            if let Some(log) = lifecycle.as_deref_mut() {
+                log.record(
+                    start_char,
+                    byte_to_char[tokens[i].byte_end],
+                    "",
+                    CandidateSource::Glossary.as_str(),
+                    "admission_rejected",
+                    false,
+                    "inside_exact_glossary_term",
+                );
+            }
             continue;
         }
 
@@ -1402,7 +1666,16 @@ pub(crate) fn propose_corrections_with_drops(
                 push_candidate(&mut out, candidate);
             }
             if let Some(g) = glossary {
-                for m in g.match_window_model_candidates_traced(&acc, recent, right, &mut *drops) {
+                for m in g.match_window_model_candidates_traced(
+                    &acc,
+                    recent,
+                    right,
+                    &mut *drops,
+                    lifecycle.as_deref_mut(),
+                    start_char,
+                    end_char,
+                    MAX_WINDOW_CANDIDATES,
+                ) {
                     let mut candidate = CorrectionCandidate::new(
                         start_char,
                         end_char,
@@ -1447,8 +1720,26 @@ pub fn resolve_candidate_overlaps(
     candidates: Vec<CorrectionCandidate>,
     utility: impl Fn(&CorrectionCandidate) -> Option<f64>,
 ) -> Vec<CorrectionCandidate> {
+    resolve_candidate_overlaps_with_reasons(text_len, candidates, |cand| {
+        (utility(cand), "utility_rejected")
+    })
+    .0
+}
+
+/// Variant used by explicit lifecycle diagnostics.  The closure returns the
+/// production utility plus a stable rejection reason; it is still invoked once
+/// per candidate, so adding diagnostics cannot change the DP result.
+pub(crate) fn resolve_candidate_overlaps_with_reasons(
+    text_len: usize,
+    candidates: Vec<CorrectionCandidate>,
+    utility: impl Fn(&CorrectionCandidate) -> (Option<f64>, &'static str),
+) -> (
+    Vec<CorrectionCandidate>,
+    Vec<(Option<f64>, &'static str)>,
+) {
     let n = text_len;
-    let utilities: Vec<Option<f64>> = candidates.iter().map(&utility).collect();
+    let outcomes: Vec<(Option<f64>, &'static str)> =
+        candidates.iter().map(&utility).collect();
     let mut dp = vec![0f64; n + 1];
     let mut choice: Vec<Option<Option<usize>>> = vec![None; n + 1];
     for i in 0..n {
@@ -1460,7 +1751,7 @@ pub fn resolve_candidate_overlaps(
             if cand.start != i || cand.end > n {
                 continue;
             }
-            let Some(value) = utilities[idx] else {
+            let Some(value) = outcomes[idx].0 else {
                 continue;
             };
             if value <= 0.0 {
@@ -1487,7 +1778,7 @@ pub fn resolve_candidate_overlaps(
         }
     }
     selected.reverse();
-    selected
+    (selected, outcomes)
 }
 
 /// Apply already-selected, non-overlapping candidates to `text`.
@@ -1513,17 +1804,27 @@ pub fn conservative_corrections(
     text: &str,
     candidates: Vec<CorrectionCandidate>,
 ) -> Vec<CorrectionCandidate> {
-    resolve_candidate_overlaps(text.chars().count(), candidates, |cand| match cand.source {
-        CandidateSource::ExactTypo => Some(10_000.0 + cand.prior_score as f64),
+    resolve_candidate_overlaps(text.chars().count(), candidates, |cand| {
+        conservative_utility(cand).0
+    })
+}
+
+fn conservative_utility(cand: &CorrectionCandidate) -> (Option<f64>, &'static str) {
+    match cand.source {
+        CandidateSource::ExactTypo => (
+            Some(10_000.0 + cand.prior_score as f64),
+            "score_passed",
+        ),
         CandidateSource::Glossary
             if !cand.general_vocabulary
                 && cand.exact_pinyin
                 && cand.kind != Some(MatchKind::CommonRelaxed) =>
         {
-            Some(cand.prior_score as f64)
+            (Some(cand.prior_score as f64), "score_passed")
         }
-        _ => None,
-    })
+        CandidateSource::Glossary => (None, "conservative_glossary_gate"),
+        CandidateSource::Model => (None, "model_disabled"),
+    }
 }
 
 pub fn correct_with_model(
@@ -1549,42 +1850,18 @@ pub fn correct_with_model_traced(
     model: Option<&mut crate::zh_lm::Engine>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<CorrectionTrace, String> {
-    let normalized = normalize_alnum_numerals(text);
-    let source_text = normalized.as_str();
-    let mut recall_drops = Vec::new();
-    let candidates = propose_corrections_with_drops(
-        source_text,
+    correct_with_model_impl(
+        asr_text,
+        text,
         typo_fixes,
         glossary,
         recent,
-        &mut recall_drops,
-    );
-    let selection = match model {
-        Some(engine) => engine.correct_with_candidates_traced(
-            source_text,
-            candidates,
-            recall_drops,
-            glossary,
-            recent,
-            cancel,
-        )?,
-        None => {
-            let selected = conservative_corrections(source_text, candidates.clone());
-            let corrected_text = apply_candidate_edits(source_text, &selected);
-            CandidateSelection {
-                corrected_text,
-                candidates,
-                selected,
-                review_spans: Vec::new(),
-                recall_drops,
-            }
-        }
-    };
-    Ok(CorrectionTrace::from_selection(
-        asr_text,
-        source_text,
-        selection,
-    ))
+        model,
+        cancel,
+        None,
+        &[],
+        LifecycleLog::default(),
+    )
 }
 
 /// Apply conservative Chinese corrections to Whisper output.
@@ -2103,6 +2380,7 @@ mod tests {
             selected: vec![auto],
             review_spans: vec![(2, 4)],
             recall_drops: Vec::new(),
+            lifecycle: Vec::new(),
         };
         let trace = CorrectionTrace::from_selection("甲乙丙丁", "甲乙丙丁", selection);
         assert!(trace.needs_review());
@@ -2192,6 +2470,19 @@ mod tests {
     }
 
     #[test]
+    fn rare_exact_tone_homophone_requires_preferred_form() {
+        let g = Glossary::new_mixed(["无限服", "安度因", "安杜因"], Vec::<String>::new());
+        let wireless = g.match_window_model_candidates("无线符", &[], "");
+        let terms: Vec<&str> = wireless.iter().map(|m| m.term).collect();
+        assert!(terms.contains(&"无限服"));
+
+        let anduin = g.match_window_model_candidates("氨度因", &[], "");
+        let terms: Vec<&str> = anduin.iter().map(|m| m.term).collect();
+        assert!(terms.contains(&"安度因"));
+        assert!(!terms.contains(&"安杜因"));
+    }
+
+    #[test]
     fn relaxed_matching_skips_known_dictionary_words() {
         let g = Glossary::new_mixed(Vec::<String>::new(), ["拍卖行"]);
         // 三件套 is a known word and must never be rewritten under any rule.
@@ -2199,5 +2490,13 @@ mod tests {
             correct_zh("买了两套三件套", false, Some(&g)),
             "买了两套三件套"
         );
+    }
+
+    #[test]
+    fn admission_diagnostics_skip_unrelated_lexicon_terms() {
+        assert!(loggable_admission_rejection("因该", "应该"));
+        assert!(loggable_admission_rejection("弱水山千", "弱水三千"));
+        assert!(!loggable_admission_rejection("因该", "拍卖行"));
+        assert!(!loggable_admission_rejection("因该", "因该"));
     }
 }

@@ -4,6 +4,8 @@ Kept separate from process orchestration so the scoring/diagnostic rules can be
 unit-tested without invoking the desktop binary.
 """
 
+from edit_metrics import print_edit_metrics, summarize as summarize_edit_metrics
+
 
 def target_for(r):
     if r["expected"] == "A":
@@ -286,6 +288,9 @@ def compute_metrics(rows, lexicon_terms=None):
     ac_rows = exp_a + exp_c
     over_review = sum(1 for r in ac_rows if row_needs_review(r))
 
+    edit_summary = summarize_edit_metrics(rows)
+    edit_summary.pop("rows_detail", None)
+
     return {
         "a_ok": a_ok,
         "a_total": len(exp_a),
@@ -340,6 +345,7 @@ def compute_metrics(rows, lexicon_terms=None):
         "changed": sum(1 for r in rows if r["output"] != r["asr_raw"]),
         "recall_miss_ids": [r["id"] for r in recall_misses],
         "review_ids": [r["id"] for r in rows if row_needs_review(r)],
+        "edit_metrics": edit_summary,
     }
 
 
@@ -389,3 +395,6 @@ def print_decision_metrics(m, show_ids=False):
         print(f"召回未命中 id: {m['recall_miss_ids']}")
     if show_ids and m["review_ids"]:
         print(f"待确认 id: {m['review_ids']}")
+    edit_summary = m.get("edit_metrics")
+    if edit_summary and edit_summary.get("gold_edit_total"):
+        print_edit_metrics(edit_summary)

@@ -124,8 +124,7 @@ struct Api {
         unsafe extern "C" fn(*mut QtContext, *const f32, c_int, *mut QtVoiceRef) -> c_int,
     qt_voice_ref_free: unsafe extern "C" fn(*mut QtVoiceRef),
     qt_tts_default_params: unsafe extern "C" fn(*mut QtTtsParams),
-    qt_synthesize:
-        unsafe extern "C" fn(*mut QtContext, *const QtTtsParams, *mut QtAudio) -> c_int,
+    qt_synthesize: unsafe extern "C" fn(*mut QtContext, *const QtTtsParams, *mut QtAudio) -> c_int,
     // Only the buffered (test-only) synthesize path allocates a QtAudio.
     #[allow(dead_code)]
     qt_audio_free: unsafe extern "C" fn(*mut QtAudio),
@@ -134,9 +133,12 @@ struct Api {
 static API: OnceLock<Api> = OnceLock::new();
 
 unsafe fn symbol<T: Copy>(lib: &Library, name: &[u8]) -> Result<T, String> {
-    let sym = lib
-        .get::<T>(name)
-        .map_err(|e| format!("加载 Qwen3-TTS 运行库符号失败（{}）: {e}", String::from_utf8_lossy(name)))?;
+    let sym = lib.get::<T>(name).map_err(|e| {
+        format!(
+            "加载 Qwen3-TTS 运行库符号失败（{}）: {e}",
+            String::from_utf8_lossy(name)
+        )
+    })?;
     Ok(*sym)
 }
 
@@ -183,7 +185,8 @@ fn api(app: Option<&AppHandle>) -> Result<&'static Api, String> {
     }
     let loaded = Api::load(app)?;
     let _ = API.set(loaded);
-    API.get().ok_or_else(|| "Qwen3-TTS 运行库加载失败".to_string())
+    API.get()
+        .ok_or_else(|| "Qwen3-TTS 运行库加载失败".to_string())
 }
 
 fn find_library(app: Option<&AppHandle>) -> Option<PathBuf> {
@@ -262,12 +265,7 @@ impl Engine {
         }
         let mut out: QtVoiceRef = unsafe { std::mem::zeroed() };
         let rc = unsafe {
-            (self.api.qt_extract_voice_ref)(
-                self.ctx,
-                pcm.as_ptr(),
-                pcm.len() as c_int,
-                &mut out,
-            )
+            (self.api.qt_extract_voice_ref)(self.ctx, pcm.as_ptr(), pcm.len() as c_int, &mut out)
         };
         if rc != 0 {
             return Err(last_error(self.api, "提取参考音色失败"));
@@ -298,7 +296,7 @@ impl Engine {
         })
     }
 
-#[cfg(test)]
+    #[cfg(test)]
     /// Zero-shot synthesis in x-vector only mode. Returns 24 kHz mono PCM.
     pub fn synthesize(
         &mut self,
@@ -370,10 +368,9 @@ impl Engine {
         let lang = lang_name(language);
         let lang_c = CString::new(lang).map_err(|_| "语言参数非法".to_string())?;
         let icl_text_c = match &icl {
-            Some(icl) => Some(
-                CString::new(icl.ref_text)
-                    .map_err(|_| "参考文本包含非法字符".to_string())?,
-            ),
+            Some(icl) => {
+                Some(CString::new(icl.ref_text).map_err(|_| "参考文本包含非法字符".to_string())?)
+            }
             None => None,
         };
         let mut params: QtTtsParams = unsafe { std::mem::zeroed() };
@@ -441,7 +438,10 @@ fn last_error(api: &Api, fallback: &str) -> String {
     if ptr.is_null() {
         return fallback.to_string();
     }
-    let msg = unsafe { CStr::from_ptr(ptr) }.to_string_lossy().trim().to_string();
+    let msg = unsafe { CStr::from_ptr(ptr) }
+        .to_string_lossy()
+        .trim()
+        .to_string();
     if msg.is_empty() {
         fallback.to_string()
     } else {
@@ -621,12 +621,13 @@ mod tests {
                 None,
                 &stopped,
                 |c| {
-                if first_chunk_at.is_none() {
-                    first_chunk_at = Some(t0.elapsed());
-                }
-                chunks.push(c.to_vec());
-                true
-            })
+                    if first_chunk_at.is_none() {
+                        first_chunk_at = Some(t0.elapsed());
+                    }
+                    chunks.push(c.to_vec());
+                    true
+                },
+            )
             .expect("stream synthesize");
         let total_elapsed = t0.elapsed();
         assert!(completed, "stream should complete");
@@ -654,9 +655,10 @@ mod tests {
                 None,
                 &stopped,
                 |_| {
-                got += 1;
-                false
-            })
+                    got += 1;
+                    false
+                },
+            )
             .expect("stream synthesize abort");
         assert!(!completed, "abort should report incomplete");
         assert_eq!(got, 1, "abort should stop after the first chunk");

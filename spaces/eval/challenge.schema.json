@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VoxFlow stage-A second-round challenge row",
+  "type": "object",
+  "required": [
+    "id",
+    "asr_raw",
+    "expected",
+    "review_status",
+    "reviewed_by",
+    "reviewed_at",
+    "challenge_group"
+  ],
+  "properties": {
+    "id": {
+      "type": ["integer", "string"]
+    },
+    "asr_raw": {
+      "type": "string",
+      "minLength": 1,
+      "description": "原始 ASR 文本，不能是第二轮上下文或已纠错文本。"
+    },
+    "source_text": {
+      "type": "string",
+      "description": "第一次运行后记录的规范化 source_text；候选偏移以此为准。"
+    },
+    "corrected": {
+      "type": "string",
+      "description": "A 档唯一金标；B 档不强制唯一金标；C 档通常等于原始 ASR。"
+    },
+    "expected": {
+      "enum": ["A", "B", "C"]
+    },
+    "review_status": {
+      "const": "reviewed"
+    },
+    "challenge_group": {
+      "enum": [
+        "multi_error_long",
+        "few_error_fixed",
+        "clean_long",
+        "proper_hotword_ambiguous"
+      ],
+      "description": "挑战集覆盖分组，四类至少各一条。"
+    },
+    "reviewed_by": {
+      "type": "string"
+    },
+    "reviewed_at": {
+      "type": "string"
+    },
+    "ambiguity_note": {
+      "type": "string",
+      "description": "B 档必填，说明为什么不存在唯一金标。"
+    },
+    "before_after_note": {
+      "type": "string",
+      "description": "真实 before/after 的差异说明，包括输入截取范围和规范化判断。"
+    },
+    "first_round_trace": {
+      "type": "object",
+      "description": "人工复核时保存的第一轮完整 trace。"
+    },
+    "notes": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

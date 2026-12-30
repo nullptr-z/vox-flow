@@ -36,6 +36,12 @@
   python3 spaces/eval/run_eval.py --sample 50 --typo --zh-lm
   python3 spaces/eval/run_eval.py --ids 1,3,71
 
+阶段 A（独立挑战集，不进入发布分母）：
+  python3 spaces/eval/run_eval.py --challenge --determinism-check --config
+  python3 spaces/eval/run_eval.py --challenge --oracle --config
+  python3 spaces/eval/run_eval.py --challenge --context-experiment --config
+  挑战集说明见 challenge.md；默认报告写入 stage_a_results.json。
+
 相同二进制、模型、配置、词库和输入会复用缓存；缓存只加速评测，不改变结果。
 不要加新词库就跑 --matrix；先跑 --quick，提交前按需跑一次完整 --gate。
 """
@@ -46,6 +52,8 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +73,7 @@ from eval_metrics import (
     compact_result,
     compute_metrics,
     print_decision_metrics,
+    print_edit_metrics,
 )
 REPO = HERE.parents[1]
 DEFAULT_BIN = REPO / "desktop" / "src-tauri" / "target" / "debug" / "vox-flow-desktop"
@@ -297,6 +306,8 @@ def run_pipeline(
     recent_lru=False,
     use_cache=True,
     with_trace=True,
+    diagnostics=False,
+    request_fields=None,
 ):
     """Run the built-in corrector over rows; return (results, stderr).
 
@@ -304,6 +315,8 @@ def run_pipeline(
     configuration and lexicons are unchanged. Stateful recent-name runs bypass
     the cache because their output depends on input order. Trace mode is the
     default so recall and decision metrics do not depend on a second run.
+    Diagnostics and per-request experiment fields also bypass the cache: their
+    output is not interchangeable with an ordinary cached trace.
     """
     cmd = [str(bin_path), "--eval-correct"]
     for key in STAGE_FLAGS:
@@ -315,7 +328,9 @@ def run_pipeline(
         cmd += ["--zh-lm-dir", str(zh_lm_dir)]
     if recent_lru:
         cmd.append("--recent-lru")
-    if with_trace:
+    if diagnostics:
+        cmd.append("--diagnostics")
+    elif with_trace:
         cmd.append("--trace")
     extra_glossary = list(all_hotword_files()) if enabled.get("hotwords") else []
     actual_glossary = []
@@ -330,7 +345,7 @@ def run_pipeline(
 
     cache_path = None
     entries = {}
-    if use_cache and not recent_lru:
+    if use_cache and not recent_lru and not diagnostics and not request_fields:
         namespace = cache_namespace(
             bin_path, enabled, config_path, actual_glossary, zh_lm_dir, with_trace
         )
@@ -348,10 +363,21 @@ def run_pipeline(
 
     stderr = ""
     if pending:
-        payload = "".join(
-            json.dumps({"id": r["id"], "asr_raw": r["asr_raw"]}, ensure_ascii=False) + "\n"
-            for r, _ in pending
-        )
+        payload_lines = []
+        for r, _ in pending:
+            item = {"id": r["id"], "asr_raw": r["asr_raw"]}
+            if request_fields:
+                extra = (
+                    request_fields(r)
+                    if callable(request_fields)
+                    else request_fields.get(r["id"], {})
+                )
+                if extra:
+                    item.update(extra)
+            payload_lines.append(
+                json.dumps(item, ensure_ascii=False) + "\n"
+            )
+        payload = "".join(payload_lines)
         proc = subprocess.run(cmd, input=payload, capture_output=True, text=True, encoding="utf-8")
         if proc.returncode != 0:
             raise RuntimeError(f"corrector exited {proc.returncode}: {proc.stderr.strip()}")
@@ -364,6 +390,7 @@ def run_pipeline(
                     computed[o["id"]] = {
                         "output": o["output"],
                         "trace": o.get("trace"),
+                        "latency_ms": o.get("latency_ms"),
                     }
                 else:
                     computed[o["id"]] = o["output"]
@@ -390,9 +417,11 @@ def run_pipeline(
                 value = {"output": value if value is not None else r["asr_raw"], "trace": None}
             out = value["output"]
             trace = value.get("trace")
+            latency_ms = value.get("latency_ms")
         else:
             out = value if value is not None else r["asr_raw"]
             trace = None
+            latency_ms = None
         results.append(
             {
                 **r,
@@ -400,6 +429,7 @@ def run_pipeline(
                 "target": target_for(r),
                 "pass": out == target_for(r),
                 "trace": trace,
+                "latency_ms": latency_ms,
             }
         )
     return results, stderr
@@ -536,6 +566,195 @@ def select_quick(rows, prev_rows, per_tier, seed):
         f"（基线 {len(prev_rows) if prev_rows else 0} 条；仅用于迭代，不能代替 --gate）"
     )
     return out
+
+
+def _settings_bool(path, key):
+    if path is None:
+        return False
+    try:
+        return bool(json.loads(Path(path).read_text(encoding="utf-8")).get(key))
+    except (OSError, ValueError):
+        return False
+
+
+@contextmanager
+def stateless_experiment_config(path):
+    """Disable recent-name state for the first determinism gate.
+
+    The production setting is left untouched.  If it enables recent_hotwords,
+    the experiment runs against a temporary copy with that one field false.
+    """
+    if path is None or not _settings_bool(path, "recent_hotwords"):
+        yield path, False
+        return
+    settings = json.loads(Path(path).read_text(encoding="utf-8"))
+    settings["recent_hotwords"] = False
+    with tempfile.TemporaryDirectory(prefix="vox-flow-eval-") as tmp:
+        target = Path(tmp) / "settings.json"
+        target.write_text(
+            json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        yield target, True
+
+
+def print_experiment_report(report):
+    det = report.get("determinism", {})
+    print("\n=== 阶段 A：确定性双跑 ===")
+    print(f"  {'通过' if det.get('passed') else '失败'}  rows={det.get('rows', 0)}")
+    for item in det.get("differences", [])[:10]:
+        print(f"  id={item.get('id')}: {'; '.join(item.get('diff', [])[:3])}")
+    if report.get("baseline_metrics"):
+        print_edit_metrics(report["baseline_metrics"])
+    coverage = report.get("challenge_coverage")
+    if coverage:
+        print("\n=== 挑战集覆盖 ===")
+        for group, count in coverage.get("groups", {}).items():
+            print(f"  {group}: {count}")
+        if not coverage.get("complete"):
+            print("  缺少分组: " + ", ".join(coverage.get("missing_groups", [])))
+    lifecycle_groups = report.get("lifecycle_by_challenge_group") or {}
+    if lifecycle_groups:
+        print("\n=== 分组生命周期（未修复编辑） ===")
+        for group, metrics in lifecycle_groups.items():
+            stages = metrics.get("residual_stage_counts") or {}
+            parts = [f"{name}={count}" for name, count in stages.items() if count]
+            print(
+                f"  {group}: rows={metrics.get('rows', 0)} "
+                f"residual={metrics.get('residual_count', 0)}"
+                + ("；" + "；".join(parts) if parts else "")
+            )
+
+    oracle = report.get("oracle")
+    if oracle:
+        print("\n=== Oracle 归因 ===")
+        for name, summary in oracle.items():
+            if not summary.get("rows"):
+                print(f"  {name}: 无可评测金标编辑")
+                continue
+            construction = summary.get("construction", {})
+            print(
+                f"  {name}: 增益 {summary.get('gain_edits', 0)} / "
+                f"退化 {summary.get('degradation_edits', 0)}；"
+                f"候选库到达 {construction.get('reached_candidate_library', 0)}/"
+                f"{construction.get('supported_gold_edits', 0)}；"
+                f"构造后仍未修对 {summary.get('constructed_not_fixed', 0)}"
+            )
+
+    context = report.get("context")
+    if context:
+        rerun = context.get("rerun_gate", {})
+        print("\n=== 五组上下文实验 ===")
+        print(f"  第 2 组原候选重跑: {'通过' if rerun.get('passed') else '失败'}")
+        for name, summary in (context.get("groups") or {}).items():
+            if not summary.get("rows"):
+                print(f"  {name}: 无样本")
+                continue
+            print(
+                f"  {name}: 增益 {summary.get('gain_edits', 0)} / "
+                f"退化 {summary.get('degradation_edits', 0)}；"
+                f"新增自动 正确 {summary.get('new_auto_correct', 0)} "
+                f"错误 {summary.get('new_auto_false', 0)}；"
+                f"待确认 {summary.get('needs_review_rows', 0)}；"
+                f"B 新增误改 {summary.get('b_new_false_auto', 0)}"
+            )
+        anchor = context.get("anchor_reliability", {})
+        if anchor:
+            upper = anchor.get("wilson_95_upper")
+            print(
+                f"  锚点: n={anchor.get('anchors', 0)} "
+                f"errors={anchor.get('errors', 0)} "
+                f"95%上界={upper:.1%}" if upper is not None else
+                f"  锚点: n={anchor.get('anchors', 0)} errors={anchor.get('errors', 0)}"
+            )
+        triggered = context.get("groups", {}).get("anchor_context", {})
+        if triggered.get("triggered_rows") is not None:
+            print(
+                f"  触发率: {triggered.get('triggered_rows', 0)}/"
+                f"{context.get('groups', {}).get('original_context', {}).get('rows', 0)}"
+            )
+        latency = context.get("latency", {}).get("anchor_replay", {})
+        if latency.get("count"):
+            print(
+                f"  锚点重放延迟（含候选生成）p50={latency['p50_ms']:.1f}ms "
+                f"p95={latency['p95_ms']:.1f}ms"
+            )
+        frozen_latency = context.get("latency", {}).get("anchor_triggered", {})
+        if frozen_latency.get("count"):
+            print(
+                f"  冻结候选重评分延迟 p50={frozen_latency['p50_ms']:.1f}ms "
+                f"p95={frozen_latency['p95_ms']:.1f}ms"
+            )
+
+    reasons = report.get("stop_reasons") or []
+    diagnosis = report.get("diagnosis")
+    if diagnosis:
+        print("\n=== 阶段 A 归因 ===")
+        print(f"  {diagnosis.get('recommendation')}: {diagnosis.get('message')}")
+    print("\n=== 阶段 A 停止条件 ===")
+    if not reasons:
+        print("  未触发停止条件；仍需人工复核挑战集对齐后再决定阶段 B。")
+    for reason in reasons:
+        print(f"  {reason.get('code')}: {reason.get('message')}")
+
+
+def run_experiment_command(args, rows, enabled, config_path):
+    from eval_experiments import run_stage_a
+
+    use_oracle = bool(args.oracle)
+    use_context = bool(args.context_experiment)
+    only_determinism = bool(args.determinism_check)
+    if only_determinism and not (use_oracle or use_context):
+        use_oracle = False
+        use_context = False
+    if (use_oracle or use_context) and not (
+        enabled.get("zh_lm") or _settings_bool(config_path, "zh_lm_correct")
+    ):
+        raise SystemExit(
+            "oracle/上下文实验需要模型：请加 --zh-lm，或使用启用 zh_lm_correct 的 --config"
+        )
+    if args.recent_lru:
+        raise SystemExit("阶段 A 确定性门禁要求关闭 --recent-lru")
+
+    with stateless_experiment_config(config_path) as (exp_config, state_disabled):
+        def run_batch(batch_rows, request_fields=None):
+            return run_pipeline(
+                args.bin,
+                batch_rows,
+                enabled,
+                config_path=exp_config,
+                zh_lm_dir=args.zh_lm_dir,
+                glossary=args.glossary,
+                recent_lru=False,
+                use_cache=False,
+                with_trace=True,
+                diagnostics=True,
+                request_fields=request_fields,
+            )
+
+        report = run_stage_a(
+            run_batch,
+            rows,
+            run_oracle=use_oracle,
+            run_context=use_context,
+            challenge_mode=bool(args.challenge),
+        )
+    report["meta"] = {
+        "dataset": str(args.challenge) if args.challenge else str(args.eval),
+        "rows": len(rows),
+        "binary": str(args.bin),
+        "config": str(config_path) if config_path else None,
+        "recent_state_disabled": state_disabled,
+        "challenge_mode": bool(args.challenge),
+    }
+    out = args.experiment_out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
+        json.dumps(report, ensure_ascii=False, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    print_experiment_report(report)
+    print(f"\n阶段 A 明细已写入 {out}（不覆盖发布 results.json）")
+    return 0 if report.get("determinism", {}).get("passed") else 1
 
 
 def select_rows(rows, args, prev_rows=None):
@@ -759,6 +978,34 @@ def run_matrix(args, rows):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--eval", type=Path, default=HERE / "eval.jsonl")
+    ap.add_argument(
+        "--challenge",
+        nargs="?",
+        const=str(HERE / "challenge.jsonl"),
+        default=None,
+        help="独立人工复核挑战集（默认 spaces/eval/challenge.jsonl）；不进入发布分母",
+    )
+    ap.add_argument(
+        "--determinism-check",
+        action="store_true",
+        help="阶段 A：独立进程双跑，比较输出、候选、评分、决策和 trace",
+    )
+    ap.add_argument(
+        "--oracle",
+        action="store_true",
+        help="阶段 A：候选库 oracle 与生成侧 oracle",
+    )
+    ap.add_argument(
+        "--context-experiment",
+        action="store_true",
+        help="阶段 A：上下文 oracle 与五组上下文污染实验",
+    )
+    ap.add_argument(
+        "--experiment-out",
+        type=Path,
+        default=HERE / "stage_a_results.json",
+        help="阶段 A 报告输出；永远不覆盖发布 results.json",
+    )
     ap.add_argument("--results", type=Path, default=HERE / "results.json")
     ap.add_argument("--prev", type=Path, default=HERE / "results.prev.json")
     ap.add_argument("--bin", type=Path, default=DEFAULT_BIN)
@@ -830,13 +1077,33 @@ def main():
         )
         sys.exit(2)
 
-    full_rows = load_jsonl(args.eval)
-    prev_rows = None
-    if args.prev.exists():
-        prev_rows = json.loads(args.prev.read_text(encoding="utf-8"))
+    challenge_mode = args.challenge is not None
+    experiment_mode = bool(
+        args.determinism_check or args.oracle or args.context_experiment
+    )
+    if challenge_mode:
+        from eval_experiments import load_challenge
+
+        try:
+            full_rows = load_challenge(args.challenge)
+        except Exception as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        # The challenge set has its own denominator and baseline file.
+        prev_rows = None
+        if args.results == HERE / "results.json":
+            args.results = HERE / "challenge_results.json"
+    else:
+        full_rows = load_jsonl(args.eval)
+        prev_rows = None
+        if args.prev.exists():
+            prev_rows = json.loads(args.prev.read_text(encoding="utf-8"))
     rows = select_rows(full_rows, args, prev_rows)
 
     if args.matrix:
+        if challenge_mode or experiment_mode:
+            print("--matrix 不能与挑战集或阶段 A 实验混用", file=sys.stderr)
+            return 2
         run_matrix(args, rows)
         return 0
 
@@ -847,6 +1114,12 @@ def main():
         if not config_path.is_file():
             print(f"settings not found: {config_path}", file=sys.stderr)
             sys.exit(2)
+
+    if experiment_mode:
+        if args.gate:
+            print("阶段 A 实验不运行发布门禁，也不写发布 results.json", file=sys.stderr)
+            return 2
+        return run_experiment_command(args, rows, enabled, config_path)
 
     try:
         results, stderr = run_pipeline(
@@ -924,7 +1197,7 @@ def main():
     if fails and args.show:
         print(f"\n未命中样本（共 {len(fails)} 条，最多显示 {args.show} 条）:")
         for r in fails[: args.show]:
-            print(f"  #{r['id']} [{r['category']}] exp={r['expected']}")
+            print(f"  #{r['id']} [{r.get('category', '')}] exp={r.get('expected', '')}")
             print(f"    raw:    {r['asr_raw']}")
             print(f"    output: {r['output']}")
             print(f"    target: {r['target']}")

@@ -17,7 +17,7 @@
   - 未在 HarmonyOS NEXT 实机测试：浏览器对局域网 HTTPS + 用户根证书安装/信任、AudioWorklet、Screen Wake Lock 的支持需实机确认（页面已做非安全上下文提示与 ScriptProcessor 回退）
   - 锁屏/息屏录音浏览器做不到（iOS/Android/鸿蒙浏览器均会停麦克风）；要息屏需后续用鸿蒙 ArkTS 原生 App（AudioCapturer + 后台任务权限 KEEP_BACKGROUND_RUNNING）复用同一 `/api/transcribe` 接口
   - Windows 构建未实测（新增 axum/axum-server/rustls/ring/rcgen 依赖）
-  - 手机转写结果目前只回显在手机页面，未同步到电脑文本框/剪贴板
+  - 手机转写结果最初只回显在手机页面；2026-12-30 起通过 `mobile-transcription` Tauri 事件同步到电脑主窗口文本框，并复用自动复制/播放等设置
 ## 2026-12-28 SenseVoice 中文 ASR 接入
 
 ### 背景与选型

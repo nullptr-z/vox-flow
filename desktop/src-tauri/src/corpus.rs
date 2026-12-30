@@ -125,11 +125,7 @@ pub fn list_files(app: &AppHandle) -> Vec<CorpusFile> {
     out
 }
 
-pub fn save_recording(
-    app: &AppHandle,
-    samples: &[f32],
-    rate: u32,
-) -> Result<CorpusFile, String> {
+pub fn save_recording(app: &AppHandle, samples: &[f32], rate: u32) -> Result<CorpusFile, String> {
     if samples.is_empty() || rate == 0 {
         return Err("没有收录到声音".to_string());
     }

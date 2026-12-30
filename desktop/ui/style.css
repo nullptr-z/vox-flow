@@ -594,6 +594,34 @@ textarea::placeholder {
   color: var(--text);
 }
 
+.trace-inline-hit {
+  display: inline;
+  margin: 0 1px;
+  padding: 1px 3px;
+  border-radius: 4px;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.trace-inline-hit.auto {
+  background: rgba(46, 160, 95, 0.16);
+  color: #197044;
+  box-shadow: inset 0 -1px 0 rgba(46, 160, 95, 0.45);
+}
+
+.trace-inline-hit.review {
+  background: rgba(214, 158, 46, 0.18);
+  color: #8a5a00;
+  box-shadow: inset 0 -1px 0 rgba(214, 158, 46, 0.5);
+}
+
+.trace-inline-hit:hover,
+.trace-inline-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .trace-arrow {
   align-self: center;
   color: var(--accent);
@@ -651,11 +679,77 @@ textarea::placeholder {
   font-size: 11px;
 }
 
+.trace-group-position {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.trace-group-flash {
+  animation: trace-group-flash 1.3s ease-out;
+}
+
+@keyframes trace-group-flash {
+  0% { box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.42); }
+  100% { box-shadow: 0 0 0 0 rgba(79, 70, 229, 0); }
+}
+
 .trace-group-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 0 14px 14px;
+}
+
+.trace-location {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.trace-link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.trace-link-btn:hover { text-decoration: underline; }
+
+.trace-context {
+  padding: 9px 11px;
+  border-left: 3px solid rgba(79, 70, 229, 0.35);
+  border-radius: 0 8px 8px 0;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.trace-context-hit {
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: rgba(79, 70, 229, 0.13);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.trace-reason {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.trace-candidates-title {
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 650;
 }
 
 .trace-candidate {

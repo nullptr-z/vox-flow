@@ -83,13 +83,10 @@ pub fn start(input_device: Option<&str>) -> Result<Recording, String> {
                 Ok(device) => device,
                 Err(e) => {
                     crate::diag::log(&format!("{e}; 回退到系统默认麦克风"));
-                    host.default_input_device()
-                        .ok_or("找不到麦克风设备")?
+                    host.default_input_device().ok_or("找不到麦克风设备")?
                 }
             },
-            None => host
-                .default_input_device()
-                .ok_or("找不到麦克风设备")?,
+            None => host.default_input_device().ok_or("找不到麦克风设备")?,
         };
         let used_name = device_name(&device);
         let supported = device

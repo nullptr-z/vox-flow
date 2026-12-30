@@ -99,12 +99,7 @@ fn build_qwen3tts() {
              `git submodule update --init --recursive` 后重试"
         );
     }
-    for p in [
-        "src",
-        "ggml/src",
-        "ggml/CMakeLists.txt",
-        "CMakeLists.txt",
-    ] {
+    for p in ["src", "ggml/src", "ggml/CMakeLists.txt", "CMakeLists.txt"] {
         println!("cargo:rerun-if-changed={}", src.join(p).display());
     }
 
@@ -168,7 +163,10 @@ fn build_qwen3tts() {
         }
     }
     let Some(lib_dir) = lib_dir else {
-        panic!("Qwen3-TTS 共享库构建完成但未找到 libqwen.dylib / qwen.dll ({})", build_dir.display());
+        panic!(
+            "Qwen3-TTS 共享库构建完成但未找到 libqwen.dylib / qwen.dll ({})",
+            build_dir.display()
+        );
     };
 
     let Ok(out_dir) = std::env::var("OUT_DIR") else {

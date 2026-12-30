@@ -135,9 +135,8 @@ pub(crate) fn repo_root() -> PathBuf {
 
 /// Locate the ggml Whisper model. Models are downloaded on demand from settings.
 pub(crate) fn find_model(app: &AppHandle) -> Result<PathBuf, String> {
-    crate::models::find_whisper(app).ok_or_else(|| {
-        "找不到语音识别模型，请在「设置 → 模型文件」中一键下载".to_string()
-    })
+    crate::models::find_whisper(app)
+        .ok_or_else(|| "找不到语音识别模型，请在「设置 → 模型文件」中一键下载".to_string())
 }
 
 pub(crate) fn output_dir(app: &AppHandle) -> PathBuf {
@@ -235,9 +234,12 @@ pub(crate) fn settle_status(app: &AppHandle, expected: &str) {
 /// Check that a usable STT model is installed for the selected engine.
 pub(crate) fn ensure_stt_model(app: &AppHandle) -> Result<(), String> {
     if crate::settings::stt_engine(app) == "sensevoice" {
-        crate::models::find_sensevoice(app).map(|_| ()).ok_or_else(|| {
-            "找不到 SenseVoice 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载".to_string()
-        })
+        crate::models::find_sensevoice(app)
+            .map(|_| ())
+            .ok_or_else(|| {
+                "找不到 SenseVoice 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载"
+                    .to_string()
+            })
     } else {
         find_model(app).map(|_| ())
     }
@@ -264,9 +266,7 @@ fn with_sensevoice_engine<T>(
         let loaded = crate::sensevoice::Engine::load(&dir)?;
         *guard = Some((dir.clone(), loaded));
     }
-    let (_, engine) = guard
-        .as_mut()
-        .ok_or_else(|| "模型加载失败".to_string())?;
+    let (_, engine) = guard.as_mut().ok_or_else(|| "模型加载失败".to_string())?;
     f(engine)
 }
 
@@ -277,8 +277,7 @@ fn with_zh_lm_engine<T>(
     state: &AppState,
     f: impl FnOnce(&mut crate::zh_lm::Engine) -> Result<T, String>,
 ) -> Result<T, String> {
-    let dir = crate::models::find_zh_lm(app)
-        .ok_or_else(|| "未安装中文句子纠错模型".to_string())?;
+    let dir = crate::models::find_zh_lm(app).ok_or_else(|| "未安装中文句子纠错模型".to_string())?;
     let mut guard = state
         .zh_lm_engine
         .lock()
@@ -411,10 +410,7 @@ pub(crate) fn transcribe_cached(
     } else {
         let model_path = find_model(app)?;
         let ctx = {
-            let mut guard = state
-                .model
-                .lock()
-                .map_err(|_| "模型状态异常".to_string())?;
+            let mut guard = state.model.lock().map_err(|_| "模型状态异常".to_string())?;
             let need_load = match guard.as_ref() {
                 Some(cached) => cached.path != model_path,
                 None => true,

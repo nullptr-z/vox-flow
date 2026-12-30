@@ -129,10 +129,7 @@ fn find_output_device(host: &cpal::Host, name: &str) -> Result<cpal::Device, Str
 
 /// Resolve a configured output device; if it is unavailable (unplugged /
 /// renamed), fall back to the system default output.
-fn resolve_output_device(
-    host: &cpal::Host,
-    name: Option<&str>,
-) -> Result<cpal::Device, String> {
+fn resolve_output_device(host: &cpal::Host, name: Option<&str>) -> Result<cpal::Device, String> {
     if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
         match find_output_device(host, name) {
             Ok(device) => return Ok(device),
@@ -196,11 +193,19 @@ pub fn play_file(
             let err_fn = |err: cpal::Error| eprintln!("播放流错误: {err}");
 
             let stream = match format {
-                SampleFormat::F32 => build_stream::<f32>(&dev, config, state, done.clone(), err_fn)?,
-                SampleFormat::I16 => build_stream::<i16>(&dev, config, state, done.clone(), err_fn)?,
-                SampleFormat::I32 => build_stream::<i32>(&dev, config, state, done.clone(), err_fn)?,
+                SampleFormat::F32 => {
+                    build_stream::<f32>(&dev, config, state, done.clone(), err_fn)?
+                }
+                SampleFormat::I16 => {
+                    build_stream::<i16>(&dev, config, state, done.clone(), err_fn)?
+                }
+                SampleFormat::I32 => {
+                    build_stream::<i32>(&dev, config, state, done.clone(), err_fn)?
+                }
                 SampleFormat::I8 => build_stream::<i8>(&dev, config, state, done.clone(), err_fn)?,
-                SampleFormat::U16 => build_stream::<u16>(&dev, config, state, done.clone(), err_fn)?,
+                SampleFormat::U16 => {
+                    build_stream::<u16>(&dev, config, state, done.clone(), err_fn)?
+                }
                 SampleFormat::U8 => build_stream::<u8>(&dev, config, state, done.clone(), err_fn)?,
                 other => return Err(format!("不支持的输出采样格式: {other}")),
             };

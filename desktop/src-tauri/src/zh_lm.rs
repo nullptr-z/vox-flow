@@ -29,9 +29,12 @@ use ort::session::Session;
 use ort::value::Tensor;
 use pinyin::{Pinyin, ToPinyin};
 
+mod eval_diagnostics;
+
 use crate::correct::{
-    apply_candidate_edits, original_evidence, resolve_candidate_overlaps, CandidateSelection,
-    CandidateSource, CorrectionCandidate, Glossary, MatchKind, RecallDrop, REVIEW_RUNNER_UP_MARGIN,
+    apply_candidate_edits, original_evidence, resolve_candidate_overlaps_with_reasons,
+    CandidateSelection, CandidateSource, CorrectionCandidate, Glossary, LifecycleLog,
+    MatchKind, RecallDrop, REVIEW_RUNNER_UP_MARGIN,
 };
 
 pub const MODEL_FILE: &str = "model_int8.onnx";
@@ -576,7 +579,9 @@ impl Engine {
         &mut self,
         text: &str,
         candidates: &mut [CorrectionCandidate],
+        glossary: Option<&Glossary>,
         cancel: Option<&AtomicBool>,
+        rescore_model_candidates: bool,
     ) -> Result<(), String> {
         let chars: Vec<char> = text.chars().collect();
         let n = chars.len();
@@ -595,9 +600,16 @@ impl Engine {
         }
         ids.push(self.sep_id);
 
+        // Deterministic candidates are scored by masking their own span.  Model
+        // candidates need the same multi-position mask schedule used by the
+        // generic generator, otherwise a frozen rerun does not reproduce the
+        // production gain even with identical context.
         let mut spans: Vec<(usize, usize)> = candidates
             .iter()
-            .filter(|c| c.source != CandidateSource::Model)
+            .filter(|c| {
+                c.source != CandidateSource::Model
+                    || (rescore_model_candidates && c.start + 1 != c.end)
+            })
             .map(|c| (c.start, c.end))
             .collect();
         spans.sort_unstable();
@@ -654,10 +666,13 @@ impl Engine {
                 }
             }
         }
+        if rescore_model_candidates {
+            self.rescore_model_candidates(text, candidates, glossary, cancel)?;
+        }
         Ok(())
     }
 
-    /// Propose generic same-pinyin corrections from the masked LM without
+/// Propose generic same-pinyin corrections from the masked LM without
     /// applying them. These candidates join the deterministic candidate
     /// library and are selected in a later global pass.
     fn propose_chunk(
@@ -666,6 +681,7 @@ impl Engine {
         glossary: Option<&Glossary>,
         recent: &[String],
         cancel: Option<&AtomicBool>,
+        mut lifecycle: Option<&mut LifecycleLog>,
     ) -> Result<Vec<CorrectionCandidate>, String> {
         let chars: Vec<char> = chunk.chars().collect();
         let n = chars.len();
@@ -708,6 +724,30 @@ impl Engine {
         }
 
         let mut out: Vec<CorrectionCandidate> = Vec::new();
+        let mut record_probe = |ci: usize,
+                                cand: char,
+                                gain: f32,
+                                stage: &str,
+                                reason: &str| {
+            if let Some(log) = lifecycle.as_deref_mut() {
+                if log.enabled {
+                    let event = crate::correct::CandidateEvent::new(
+                        log.round,
+                        ci,
+                        ci + 1,
+                        cand.to_string(),
+                        CandidateSource::Model.as_str(),
+                        stage,
+                        false,
+                        reason,
+                    );
+                    log.events.push(event.with_evidence(
+                        gain,
+                        crate::correct::ScoreEvidence::default(),
+                    ));
+                }
+            }
+        };
         for pass in 0..PASSES {
             if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
                 return Err("已取消转写".to_string());
@@ -750,12 +790,20 @@ impl Engine {
                 for (cand, cand_id) in cands.into_iter().take(CANDIDATES_PER_POS) {
                     let gain = row[cand_id as usize] - orig_logit;
                     if gain <= 0.0 {
+                        record_probe(ci, cand, gain, "not_generated", "non_positive_gain");
                         continue;
                     }
                     let exact = orig_pinyin.is_some() && plain_of(cand) == orig_pinyin;
                     // The generic stage only proposes exact homophones. Near
                     // pinyin is reserved for explicit glossary candidates.
                     if !exact {
+                        record_probe(
+                            ci,
+                            cand,
+                            gain,
+                            "not_generated",
+                            "non_homophone_model_candidate",
+                        );
                         continue;
                     }
                     let cand_support = word_support(&chars, ci, cand);
@@ -766,7 +814,7 @@ impl Engine {
                             hard_proper
                         );
                     }
-                    let (accept, prior) = match (&orig_support, &cand_support) {
+                    let (accept, prior, reject_reason) = match (&orig_support, &cand_support) {
                         (None, Some((cf, word))) => {
                             let min_gain = if name_like {
                                 MARGIN_NAME_COMMON_WORD
@@ -774,15 +822,20 @@ impl Engine {
                                 MARGIN_NEW_WORD
                             };
                             let nominal = !name_like || is_nominal_word(word);
-                            (*cf >= MIN_NEW_WORD_FREQ && nominal && gain >= min_gain, 1)
+                            (
+                                *cf >= MIN_NEW_WORD_FREQ && nominal && gain >= min_gain,
+                                1,
+                                "model_support_or_margin_rejected",
+                            )
                         }
                         (Some((of, _)), Some((cf, _))) => (
-                                gain >= MARGIN_REAL_WORD
-                                    && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
-                                    && *of <= MAX_REAL_WORD_ORIGINAL_FREQ,
-                                2,
+                            gain >= MARGIN_REAL_WORD
+                                && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
+                                && *of <= MAX_REAL_WORD_ORIGINAL_FREQ,
+                            2,
+                            "real_word_margin_rejected",
                         ),
-                        (Some(_), None) => (false, 0),
+                        (Some(_), None) => (false, 0, "candidate_word_unsupported"),
                         (None, None) => {
                             let pos_conflict = prepositional_before_verb(&chars, ci);
                             let recent_completion = completes_recent_term(&chars, ci, cand, recent);
@@ -791,15 +844,27 @@ impl Engine {
                             } else {
                                 MARGIN_UNSUPPORTED
                             };
-                            (gain >= threshold, 3)
+                            (
+                                gain >= threshold,
+                                3,
+                                "unsupported_context_margin_rejected",
+                            )
                         }
                     };
                     if !accept {
+                        record_probe(ci, cand, gain, "not_generated", reject_reason);
                         continue;
                     }
                     // A recognized proper-name token is never changed by the generic
                     // stage; only an explicit glossary candidate may do that.
                     if hard_proper {
+                        record_probe(
+                            ci,
+                            cand,
+                            gain,
+                            "admission_rejected",
+                            "proper_name_protection",
+                        );
                         continue;
                     }
                     let context_supported = !name_like
@@ -856,11 +921,38 @@ impl Engine {
     pub fn correct_with_candidates_traced(
         &mut self,
         text: &str,
+        candidates: Vec<CorrectionCandidate>,
+        recall_drops: Vec<RecallDrop>,
+        glossary: Option<&Glossary>,
+        recent: &[String],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<CandidateSelection, String> {
+        self.correct_with_candidates_impl(
+            text,
+            candidates,
+            recall_drops,
+            glossary,
+            recent,
+            cancel,
+            None,
+            false,
+            &[],
+        )
+    }
+
+    /// Shared production/eval implementation. `frozen_context` skips candidate
+    /// generation and re-scores model candidates under the supplied context.
+    pub(crate) fn correct_with_candidates_impl(
+        &mut self,
+        text: &str,
         mut candidates: Vec<CorrectionCandidate>,
         recall_drops: Vec<RecallDrop>,
         glossary: Option<&Glossary>,
         recent: &[String],
         cancel: Option<&AtomicBool>,
+        mut lifecycle: Option<&mut LifecycleLog>,
+        frozen_context: bool,
+        blocked_spans: &[(usize, usize)],
     ) -> Result<CandidateSelection, String> {
         if text.is_empty() || !text.chars().any(is_han) {
             return Ok(CandidateSelection {
@@ -869,21 +961,25 @@ impl Engine {
                 selected: Vec::new(),
                 review_spans: Vec::new(),
                 recall_drops,
+                lifecycle: Vec::new(),
             });
         }
-        self.score_candidates(text, &mut candidates, cancel)?;
-        for (start, end) in chunk_ranges(text) {
-            if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
-                return Err("已取消转写".to_string());
+        self.score_candidates(text, &mut candidates, glossary, cancel, frozen_context)?;
+        if !frozen_context {
+            for (start, end) in chunk_ranges(text) {
+                if cancel.map_or(false, |f| f.load(Ordering::Relaxed)) {
+                    return Err("已取消转写".to_string());
+                }
+                let chunk = &text[start..end];
+                let base = text[..start].chars().count();
+                let mut proposed =
+                    self.propose_chunk(chunk, glossary, recent, cancel, lifecycle.as_deref_mut())?;
+                for cand in &mut proposed {
+                    cand.start += base;
+                    cand.end += base;
+                }
+                candidates.extend(proposed);
             }
-            let chunk = &text[start..end];
-            let base = text[..start].chars().count();
-            let mut proposed = self.propose_chunk(chunk, glossary, recent, cancel)?;
-            for cand in &mut proposed {
-                cand.start += base;
-                cand.end += base;
-            }
-            candidates.extend(proposed);
         }
 
         let mut canonical_gains: HashMap<(usize, usize), f32> = HashMap::new();
@@ -902,7 +998,7 @@ impl Engine {
             cand.refresh_evidence(0.0);
         }
         let trace_candidates = candidates.clone();
-        let selected = resolve_candidate_overlaps(text.chars().count(), candidates, |cand| {
+        let utility = |cand: &CorrectionCandidate| -> (Option<f64>, &'static str) {
             let debug = std::env::var_os("VOX_FLOW_CAND_DEBUG").is_some();
             if debug {
                 let original: String = text
@@ -922,12 +1018,12 @@ impl Engine {
                     cand.model_gain
                 );
             }
-            match cand.source {
+            let (value, reason) = match cand.source {
                 CandidateSource::ExactTypo => {
                     if cand.model_gain < -2.0 {
-                        None
+                        (None, "exact_typo_negative_gain")
                     } else {
-                        Some(cand.evidence.total)
+                        (Some(cand.evidence.total), "score_passed")
                     }
                 }
                 CandidateSource::Glossary => {
@@ -935,13 +1031,15 @@ impl Engine {
                     // names, so a strong lexicon prior may outweigh a
                     // moderate negative gain. Near-pinyin remains stricter.
                     let common_context = cand.kind == Some(MatchKind::CommonRelaxed);
-                    let min_gain = if cand.general_vocabulary {
+                    let min_gain;
+                    let min_gain_reason;
+                    if cand.general_vocabulary {
                         // Ordinary-vocabulary packs contain slang and common
                         // phrases, not rare proper names. Keep their matches
                         // exact-homophone only, and let the model reject
                         // rewrites of recognized names or very short spans.
                         if !cand.exact_pinyin {
-                            return None;
+                            return (None, "general_vocabulary_non_exact_pinyin");
                         }
                         let replacement: Vec<char> = cand.replacement.chars().collect();
                         let proper_edit = noun_ranges_cache.iter().any(|&(s, e, proper)| {
@@ -972,30 +1070,40 @@ impl Engine {
                                     })
                             });
                         if proper_edit {
-                            0.0
+                            min_gain = 0.0;
+                            min_gain_reason = "proper_name_edit";
                         } else if noun_edit && !candidate_noun_edit {
-                            4.0
+                            min_gain = 4.0;
+                            min_gain_reason = "noun_edit_without_replacement_noun";
                         } else if cand.end.saturating_sub(cand.start) < 4 {
-                            0.0
+                            min_gain = 0.0;
+                            min_gain_reason = "short_span_without_support";
                         } else {
-                            -6.0
+                            min_gain = -6.0;
+                            min_gain_reason = "general_vocabulary_threshold";
                         }
                     } else if common_context {
-                        3.0
+                        min_gain = 2.0;
+                        min_gain_reason = "common_context_threshold";
                     } else if cand.exact_pinyin {
-                        -8.0
+                        min_gain = -8.0;
+                        min_gain_reason = "exact_pinyin_negative_margin";
+                    } else if cand.kind == Some(MatchKind::NearPhrase) {
+                        min_gain = 0.5;
+                        min_gain_reason = "near_phrase_threshold";
                     } else {
-                        2.0
-                    };
+                        min_gain = 2.0;
+                        min_gain_reason = "near_pinyin_threshold";
+                    }
                     if cand.model_gain < min_gain {
-                        return None;
+                        return (None, min_gain_reason);
                     }
                     if !cand.exact_pinyin {
                         match cand.kind {
                             Some(MatchKind::Custom) => {}
                             Some(MatchKind::RareRelaxed) if cand.model_gain >= 4.0 => {}
-                            Some(MatchKind::NearPhrase) if cand.model_gain >= 2.0 => {}
-                            _ => return None,
+                            Some(MatchKind::NearPhrase) if cand.model_gain >= 0.5 => {}
+                            _ => return (None, "near_pinyin_kind_not_allowed"),
                         }
                     }
                     // A non-canonical spelling of the same pinyin must beat
@@ -1003,11 +1111,11 @@ impl Engine {
                     if !cand.canonical {
                         if let Some(canonical_gain) = canonical_gains.get(&(cand.start, cand.end)) {
                             if cand.model_gain < canonical_gain + CANONICAL_OVERRIDE_MARGIN {
-                                return None;
+                                return (None, "canonical_override_margin");
                             }
                         }
                     }
-                    Some(cand.evidence.total)
+                    (Some(cand.evidence.total), "score_passed")
                 }
                 CandidateSource::Model => {
                     let threshold = if cand.decision_threshold > 0.0 {
@@ -1022,16 +1130,25 @@ impl Engine {
                         }
                     };
                     if cand.model_gain < threshold {
-                        None
+                        (None, "model_decision_threshold")
                     } else {
-                        Some(cand.evidence.total)
+                        (Some(cand.evidence.total), "score_passed")
                     }
                 }
+            };
+            if blocked_spans
+                .iter()
+                .any(|&(start, end)| start < cand.end && end > cand.start)
+            {
+                return (None, "frozen_context_span");
             }
-        });
+            (value, reason)
+        };
+        let (selected_before_review, outcomes) =
+            resolve_candidate_overlaps_with_reasons(text.chars().count(), candidates, utility);
         let mut review_spans = Vec::new();
         let mut kept = Vec::new();
-        for cand in selected {
+        for cand in selected_before_review.iter().cloned() {
             let (changed_start, changed_end) = changed_range(&cand, &text_chars);
             let source_evidence = original_evidence(
                 text,
@@ -1067,12 +1184,53 @@ impl Engine {
         }
         let selected = kept;
         let corrected_text = apply_candidate_edits(text, &selected);
+
+        if let Some(log) = lifecycle {
+            if log.enabled {
+                let selected_keys: Vec<(usize, usize, &str)> = selected
+                    .iter()
+                    .map(|c| (c.start, c.end, c.replacement.as_str()))
+                    .collect();
+                for (cand, (utility_value, reason)) in
+                    trace_candidates.iter().zip(outcomes.iter())
+                {
+                    let key = (cand.start, cand.end, cand.replacement.as_str());
+                    let is_selected = selected_keys.iter().any(|&(s, e, text)| {
+                        s == key.0 && e == key.1 && text == key.2
+                    });
+                    let was_selected_before_review =
+                        selected_before_review.iter().any(|other| {
+                            other.start == cand.start
+                                && other.end == cand.end
+                                && other.replacement == cand.replacement
+                        });
+                    if is_selected {
+                        log.record_candidate(cand, "auto_correct", true, "selected");
+                    } else if was_selected_before_review {
+                        log.record_candidate(
+                            cand,
+                            "selected_demoted_review",
+                            false,
+                            "ambiguous_original_evidence",
+                        );
+                    } else if *reason == "frozen_context_span"
+                        || utility_value.map_or(false, |value| value > 0.0)
+                    {
+                        log.record_candidate(cand, "overlap_lost", false, *reason);
+                    } else {
+                        log.record_candidate(cand, "score_rejected", false, *reason);
+                    }
+                }
+            }
+        }
+
         Ok(CandidateSelection {
             corrected_text,
             candidates: trace_candidates,
             selected,
             review_spans,
             recall_drops,
+            lifecycle: Vec::new(),
         })
     }
 
@@ -1318,6 +1476,102 @@ mod tests {
     }
 
     #[test]
+    fn frozen_model_gain_matches_generator_mask_schedule() {
+        let mut engine = Engine::load(&model_dir()).expect("load zh_lm");
+        let text = "他以经离开了公司";
+        let selection = engine
+            .correct_with_candidates_traced(text, Vec::new(), Vec::new(), None, &[], None)
+            .expect("generate model candidates");
+        let generated = selection
+            .candidates
+            .iter()
+            .find(|cand| cand.source == CandidateSource::Model && cand.replacement == "已")
+            .cloned()
+            .expect("generic model candidate");
+
+        let frozen = crate::correct::correct_with_frozen_candidates_diagnostics(
+            text,
+            text,
+            text,
+            vec![generated.clone()],
+            None,
+            &[],
+            &mut engine,
+            None,
+            1,
+            &[],
+        )
+        .expect("frozen rerun");
+        let rescored = frozen
+            .groups
+            .iter()
+            .flat_map(|group| group.candidates.iter())
+            .find(|cand| cand.text == "已")
+            .expect("frozen model candidate remains visible");
+        assert!(
+            (rescored.model_gain - generated.model_gain).abs() < 0.0001,
+            "frozen gain {} != generator gain {}",
+            rescored.model_gain,
+            generated.model_gain
+        );
+    }
+
+    #[test]
+    fn frozen_model_gain_matches_generator_across_chunks() {
+        let mut engine = Engine::load(&model_dir()).expect("load zh_lm");
+        let text = "他以经离开了公司。他以经离开了公司。";
+        let selection = engine
+            .correct_with_candidates_traced(text, Vec::new(), Vec::new(), None, &[], None)
+            .expect("generate model candidates");
+        let generated: Vec<CorrectionCandidate> = selection
+            .candidates
+            .iter()
+            .filter(|cand| cand.source == CandidateSource::Model)
+            .cloned()
+            .collect();
+        assert!(
+            generated.len() >= 2,
+            "expected model candidates in both chunks"
+        );
+
+        let frozen = crate::correct::correct_with_frozen_candidates_diagnostics(
+            text,
+            text,
+            text,
+            generated.clone(),
+            None,
+            &[],
+            &mut engine,
+            None,
+            1,
+            &[],
+        )
+        .expect("frozen rerun");
+
+        for candidate in generated {
+            let rescored = frozen
+                .groups
+                .iter()
+                .find(|group| group.start == candidate.start && group.end == candidate.end)
+                .and_then(|group| {
+                    group
+                        .candidates
+                        .iter()
+                        .find(|item| item.text == candidate.replacement)
+                })
+                .expect("frozen model candidate remains visible");
+            assert!(
+                (rescored.model_gain - candidate.model_gain).abs() < 0.0001,
+                "chunk candidate {} at {} frozen gain {} != generator gain {}",
+                candidate.replacement,
+                candidate.start,
+                rescored.model_gain,
+                candidate.model_gain
+            );
+        }
+    }
+
+    #[test]
     fn word_support_uses_dictionary() {
         let chars: Vec<char> = "我们去公圆散步".chars().collect();
         assert!(word_support(&chars, 4, '圆').is_none());
@@ -1477,6 +1731,76 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn long_context_near_phrase_and_common_relaxed_thresholds() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            eprintln!("skip: zh-lm model missing");
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+
+        // Long-context gains are lower than isolated-sentence gains. The
+        // complete lexicon entry still has to clear a positive MLM margin.
+        let text = "我不问弱水山千，几人能为我愿轮回百转之秋，陪你续前缘窗前。";
+        let mut near = CorrectionCandidate::new(
+            3,
+            7,
+            "弱水山千",
+            "弱水三千".to_string(),
+            CandidateSource::Glossary,
+            138,
+            Some(MatchKind::NearPhrase),
+            false,
+        );
+        near.canonical = true;
+        let selection = engine
+            .correct_with_candidates_impl(
+                text,
+                vec![near],
+                Vec::new(),
+                None,
+                &[],
+                None,
+                None,
+                true,
+                &[],
+            )
+            .expect("score near-phrase candidate");
+        assert_eq!(
+            selection.corrected_text,
+            "我不问弱水三千，几人能为我愿轮回百转之秋，陪你续前缘窗前。"
+        );
+
+        let text = "装备搭配和附魔无线符练级过程中必选锻造专业，12到25级可以获取全套保护的装备。该配方为无线幅新增，通过后勤管理储蓄机关用板条箱换期内必活诀。所需材料均可以在排名行直接购买30到50级首选同样方式制造的守望者套装自计开始可以提升后勤不声望，以解锁更高等于图纸，不会松声望的兄弟可以等我后续更新声望专题视频，除锻造制造的保护者。守亡者头螺外，也可以在拍卖好购买防御者磁条的绿色装备、武器和盾牌。另外，推荐优先使用剃刀沼泽血色修刀院副本铲除的法伤武器。";
+        let mut common = CorrectionCandidate::new(
+            163,
+            166,
+            "守亡者",
+            "守望者".to_string(),
+            CandidateSource::Glossary,
+            104,
+            Some(MatchKind::CommonRelaxed),
+            true,
+        );
+        common.canonical = true;
+        let selection = engine
+            .correct_with_candidates_impl(
+                text,
+                vec![common],
+                Vec::new(),
+                None,
+                &[],
+                None,
+                None,
+                true,
+                &[],
+            )
+            .expect("score common-relaxed candidate");
+        assert!(selection.corrected_text.contains("守望者头螺"));
+    }
+
     #[test]
     fn protects_exact_wow_terms_from_model_edits() {
         let dir = model_dir();

@@ -101,12 +101,7 @@ impl Engine {
         let tokens = read_tokens(&dir.join(TOKENS_FILE))?;
         let mut lexicon = HashMap::new();
         let mut max_len = 1usize;
-        load_lexicon(
-            &dir.join(LEXICON_FILE),
-            &tokens,
-            &mut lexicon,
-            &mut max_len,
-        )?;
+        load_lexicon(&dir.join(LEXICON_FILE), &tokens, &mut lexicon, &mut max_len)?;
         load_lexicon(
             &dir.join(LEXICON_EN_FILE),
             &tokens,
@@ -132,7 +127,7 @@ impl Engine {
     /// `speed` scales speech duration: smaller is slower, 1.0 is the model default.
     /// `guidance` is classifier-free guidance (1.0 = off, higher follows the
     /// reference more strongly).
-#[cfg(test)]
+    #[cfg(test)]
     pub fn synthesize(
         &mut self,
         text: &str,
@@ -191,9 +186,7 @@ impl Engine {
         let zh = is_zh_language(language);
         let prompt_tokens = self.tokenize_text(prompt_text, zh);
         if prompt_tokens.is_empty() {
-            return Err(
-                "参考文本无法转换为音素，请重新录入音色或确认参考文本内容".to_string()
-            );
+            return Err("参考文本无法转换为音素，请重新录入音色或确认参考文本内容".to_string());
         }
         let prompt_features = self.compute_prompt_features(prompt_pcm)?;
         let prompt_len = prompt_features.len() / FEAT_DIM;
@@ -233,9 +226,8 @@ impl Engine {
             }
         }
         if !produced {
-            return Err(last_err.unwrap_or_else(|| {
-                "文本无法转换为音素（可能包含词典未收录的字词）".to_string()
-            }));
+            return Err(last_err
+                .unwrap_or_else(|| "文本无法转换为音素（可能包含词典未收录的字词）".to_string()));
         }
         Ok(true)
     }
@@ -249,11 +241,8 @@ impl Engine {
         speed: f32,
         guidance: f32,
     ) -> Result<Vec<f32>, String> {
-        let tokens_t = Tensor::from_array((
-            vec![1i64, tokens.len() as i64],
-            tokens.to_vec(),
-        ))
-        .map_err(|e| format!("构造输入张量失败: {e}"))?;
+        let tokens_t = Tensor::from_array((vec![1i64, tokens.len() as i64], tokens.to_vec()))
+            .map_err(|e| format!("构造输入张量失败: {e}"))?;
         let prompt_tokens_t = Tensor::from_array((
             vec![1i64, prompt_tokens.len() as i64],
             prompt_tokens.to_vec(),
@@ -267,12 +256,7 @@ impl Engine {
         // speed directly would therefore stretch the target nonlinearly
         // (0.8 -> ~3x longer). Compensate so the target frames scale as
         // `base_frames / speed` relative to the reference speaking rate.
-        let encoder_speed = compensated_speed(
-            prompt_len,
-            prompt_tokens.len(),
-            tokens.len(),
-            speed,
-        );
+        let encoder_speed = compensated_speed(prompt_len, prompt_tokens.len(), tokens.len(), speed);
         let speed_t = Tensor::from_array(((), vec![encoder_speed]))
             .map_err(|e| format!("构造语速张量失败: {e}"))?;
 
@@ -322,8 +306,9 @@ impl Engine {
         for step in 0..NUM_STEPS {
             let t_t = Tensor::from_array(((), vec![timesteps[step]]))
                 .map_err(|e| format!("构造时间步张量失败: {e}"))?;
-            let x_t = Tensor::from_array((vec![1i64, num_frames as i64, FEAT_DIM as i64], x.clone()))
-                .map_err(|e| format!("构造噪声张量失败: {e}"))?;
+            let x_t =
+                Tensor::from_array((vec![1i64, num_frames as i64, FEAT_DIM as i64], x.clone()))
+                    .map_err(|e| format!("构造噪声张量失败: {e}"))?;
             let text_t = Tensor::from_array((
                 vec![1i64, num_frames as i64, FEAT_DIM as i64],
                 text_cond.clone(),
@@ -368,11 +353,8 @@ impl Engine {
                 mel[c * kept + t] = x[src + c] * inv_scale;
             }
         }
-        let mel_t = Tensor::from_array((
-            vec![1i64, FEAT_DIM as i64, kept as i64],
-            mel,
-        ))
-        .map_err(|e| format!("构造声码器输入失败: {e}"))?;
+        let mel_t = Tensor::from_array((vec![1i64, FEAT_DIM as i64, kept as i64], mel))
+            .map_err(|e| format!("构造声码器输入失败: {e}"))?;
         let voc_out = self
             .vocoder
             .run(ort::inputs!["mels" => mel_t])
@@ -413,8 +395,7 @@ impl Engine {
 
     fn compute_prompt_features(&self, pcm: &[f32]) -> Result<Vec<f32>, String> {
         let mut scaled = pcm.to_vec();
-        let rms = (scaled.iter().map(|s| *s as f64 * *s as f64).sum::<f64>()
-            / scaled.len() as f64)
+        let rms = (scaled.iter().map(|s| *s as f64 * *s as f64).sum::<f64>() / scaled.len() as f64)
             .sqrt() as f32;
         if rms < TARGET_RMS && rms > 0.0 {
             let gain = TARGET_RMS / rms;
@@ -437,9 +418,7 @@ impl Engine {
         let frames = 1 + (padded.len() - N_FFT) / HOP;
 
         let window: Vec<f32> = (0..N_FFT)
-            .map(|i| {
-                0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N_FFT as f32).cos()
-            })
+            .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N_FFT as f32).cos())
             .collect();
         let mut planner = RealFftPlanner::<f32>::new();
         let r2c = planner.plan_fft_forward(N_FFT);
@@ -582,8 +561,7 @@ fn compensated_speed(
     if prompt_tokens == 0 || prompt_frames == 0 {
         return 1.0;
     }
-    let a = (prompt_frames as f32 / prompt_tokens as f32)
-        * (prompt_tokens + target_tokens) as f32;
+    let a = (prompt_frames as f32 / prompt_tokens as f32) * (prompt_tokens + target_tokens) as f32;
     let base_kept = (a.ceil() - prompt_frames as f32).max(1.0);
     let desired_kept = (base_kept / speed).max(1.0);
     let desired_total = (prompt_frames as f32 + desired_kept).ceil();
@@ -739,9 +717,7 @@ fn count_words(text: &str) -> usize {
         if is_cjk(c) || is_sentence_boundary(c) {
             count += 1;
             in_word = false;
-        } else if is_ascii_space(c)
-            || matches!(c, ',' | ';' | ':' | '，' | '；' | '：')
-        {
+        } else if is_ascii_space(c) || matches!(c, ',' | ';' | ':' | '，' | '；' | '：') {
             in_word = false;
         } else if !in_word {
             count += 1;
@@ -792,9 +768,7 @@ fn split_long_sentence_by_words(sentence: &str, max_words: usize) -> Vec<String>
             if is_cjk(c) || is_sentence_boundary(c) {
                 word_count += 1;
                 in_word = false;
-            } else if is_ascii_space(c)
-                || matches!(c, ',' | ';' | ':' | '，' | '；' | '：')
-            {
+            } else if is_ascii_space(c) || matches!(c, ',' | ';' | ':' | '，' | '；' | '：') {
                 in_word = false;
             } else if !in_word {
                 word_count += 1;
@@ -917,8 +891,8 @@ fn count_lexicon_phrase_words(key: &str) -> usize {
 }
 
 fn read_tokens(path: &Path) -> Result<HashMap<String, i64>, String> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| format!("打开 {} 失败: {e}", path.display()))?;
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("打开 {} 失败: {e}", path.display()))?;
     let reader = std::io::BufReader::new(file);
     let mut map = HashMap::new();
     for line in reader.lines() {
@@ -949,8 +923,8 @@ fn load_lexicon(
     lexicon: &mut HashMap<String, Vec<i64>>,
     max_len: &mut usize,
 ) -> Result<(), String> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| format!("打开词典 {} 失败: {e}", path.display()))?;
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("打开词典 {} 失败: {e}", path.display()))?;
     let reader = std::io::BufReader::new(file);
     for line in reader.lines() {
         let line = line.map_err(|e| format!("读取词典 {} 失败: {e}", path.display()))?;
@@ -985,7 +959,10 @@ fn load_lexicon(
             // Split multi-codepoint phonemes unless they end with an ASCII
             // digit/letter (e.g. pinyin "zhong1" stays whole).
             let keep = p.chars().count() <= 1
-                || p.chars().last().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false);
+                || p.chars()
+                    .last()
+                    .map(|c| c.is_ascii_alphanumeric())
+                    .unwrap_or(false);
             if keep {
                 if let Some(&id) = tokens.get(&p) {
                     ids.push(id);

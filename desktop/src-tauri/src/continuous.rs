@@ -215,11 +215,19 @@ where
             let err_fn = |err: cpal::Error| eprintln!("监听流错误: {err}");
             let tx = sample_tx.clone();
             let stream = match format {
-                SampleFormat::F32 => build_input::<f32>(&device, config, channels, tx, rate, err_fn),
-                SampleFormat::I16 => build_input::<i16>(&device, config, channels, tx, rate, err_fn),
-                SampleFormat::I32 => build_input::<i32>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::F32 => {
+                    build_input::<f32>(&device, config, channels, tx, rate, err_fn)
+                }
+                SampleFormat::I16 => {
+                    build_input::<i16>(&device, config, channels, tx, rate, err_fn)
+                }
+                SampleFormat::I32 => {
+                    build_input::<i32>(&device, config, channels, tx, rate, err_fn)
+                }
                 SampleFormat::I8 => build_input::<i8>(&device, config, channels, tx, rate, err_fn),
-                SampleFormat::U16 => build_input::<u16>(&device, config, channels, tx, rate, err_fn),
+                SampleFormat::U16 => {
+                    build_input::<u16>(&device, config, channels, tx, rate, err_fn)
+                }
                 SampleFormat::U8 => build_input::<u8>(&device, config, channels, tx, rate, err_fn),
                 other => Err(format!("不支持的麦克风采样格式: {other}")),
             };

@@ -91,9 +91,7 @@ pub fn find_model_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(dir) = crate::models::find_zipvoice(app) {
         return Ok(dir);
     }
-    Err(
-        "找不到 ZipVoice 音色克隆模型，请在「设置 → 模型文件」中下载".to_string(),
-    )
+    Err("找不到 ZipVoice 音色克隆模型，请在「设置 → 模型文件」中下载".to_string())
 }
 
 fn model_dir_valid(dir: &Path) -> bool {
@@ -285,9 +283,8 @@ pub fn qwen3_voice_ref(
 
     let wav_path = dir.join(&profile.reference_audio);
     let pcm = load_reference_clip(&wav_path)?;
-    let vref = crate::state::with_qwen3_engine(app, state, |engine| {
-        engine.extract_voice_ref_full(&pcm)
-    })?;
+    let vref =
+        crate::state::with_qwen3_engine(app, state, |engine| engine.extract_voice_ref_full(&pcm))?;
     if vref.spk_emb.len() != crate::qwen3tts::SPK_DIM {
         return Err(format!(
             "提取的音色向量维度异常（{}，期望 {}），请检查 Qwen3-TTS 模型版本",
@@ -309,7 +306,11 @@ pub fn qwen3_voice_ref(
         } else {
             Vec::new()
         },
-        ref_t: if need_codes && has_codes { vref.ref_t } else { 0 },
+        ref_t: if need_codes && has_codes {
+            vref.ref_t
+        } else {
+            0
+        },
     })
 }
 
@@ -451,15 +452,7 @@ pub fn enroll_paths(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("我的音色")
         .to_string();
-    save_profile(
-        app,
-        state,
-        &pcm,
-        name,
-        &fallback,
-        language,
-        reference_text,
-    )
+    save_profile(app, state, &pcm, name, &fallback, language, reference_text)
 }
 
 /// Transcribe a reference clip (or merged corpus clips) without saving a profile.
@@ -525,7 +518,9 @@ fn transcribe_reference(
 ) -> Result<String, String> {
     let duration = pcm.len() as f64 / SR as f64;
     let pcm16 = crate::resample::resample_sinc(pcm, SR, 16000);
-    state.transcribe_cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+    state
+        .transcribe_cancel
+        .store(false, std::sync::atomic::Ordering::Relaxed);
     let tr = transcribe_cached(app, state, &pcm16, 16000, language, duration)?;
     let text = tr.text.trim().to_string();
     if text.is_empty() {

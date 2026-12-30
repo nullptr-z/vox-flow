@@ -211,9 +211,7 @@ pub fn load_context(model_path: &Path) -> Result<WhisperContext, String> {
         whisper_rs::get_whisper_version(),
         whisper_rs::print_system_info()
     ));
-    let model_str = model_path
-        .to_str()
-        .ok_or("模型路径包含非法字符")?;
+    let model_str = model_path.to_str().ok_or("模型路径包含非法字符")?;
     let loaded_at = std::time::Instant::now();
     let ctx = WhisperContext::new_with_params(model_str, WhisperContextParameters::default())
         .map_err(|e| format!("加载模型失败: {e}"))?;
@@ -287,7 +285,9 @@ pub fn transcribe_with_ctx(
         &owned
     };
 
-    let mut state = ctx.create_state().map_err(|e| format!("初始化模型失败: {e}"))?;
+    let mut state = ctx
+        .create_state()
+        .map_err(|e| format!("初始化模型失败: {e}"))?;
 
     let is_zh = language.split(['-', '_']).next().unwrap_or("") == "zh";
 
@@ -310,7 +310,8 @@ pub fn transcribe_with_ctx(
     let audio_ctx = audio_ctx_for(duration);
     params.set_audio_ctx(audio_ctx);
     if is_zh {
-        let prompt = crate::hotwords::build_initial_prompt(ZH_INITIAL_PROMPT, &hotwords.prompt_terms);
+        let prompt =
+            crate::hotwords::build_initial_prompt(ZH_INITIAL_PROMPT, &hotwords.prompt_terms);
         params.set_initial_prompt(&prompt);
         if !hotwords.prompt_terms.is_empty() {
             // Do not carry the prompt into every 30s decode window: long audio
@@ -339,10 +340,7 @@ pub fn transcribe_with_ctx(
     ));
     let started = std::time::Instant::now();
     let full_res = state.full(params, samples);
-    if cancel
-        .as_ref()
-        .map_or(false, |f| f.load(Ordering::Relaxed))
-    {
+    if cancel.as_ref().map_or(false, |f| f.load(Ordering::Relaxed)) {
         crate::diag::log("transcribe cancelled by user");
         return Err("已取消转写".to_string());
     }
@@ -428,19 +426,26 @@ mod tests {
                 continue;
             }
             let t0 = Instant::now();
-            let res = transcribe_file(&model, &path, "zh", &crate::hotwords::HotwordSet::empty(), None).expect("transcribe failed");
+            let res = transcribe_file(
+                &model,
+                &path,
+                "zh",
+                &crate::hotwords::HotwordSet::empty(),
+                None,
+            )
+            .expect("transcribe failed");
             println!(
                 "{}: {:.1}s -> [{}] {:?}",
                 name,
                 t0.elapsed().as_secs_f32(),
                 res.text,
-                res.segments.iter().map(|s| (s.start, s.end)).collect::<Vec<_>>()
+                res.segments
+                    .iter()
+                    .map(|s| (s.start, s.end))
+                    .collect::<Vec<_>>()
             );
         }
     }
-
-
-
 
     #[test]
     fn inactive_cancel_flag_does_not_break_transcription() {

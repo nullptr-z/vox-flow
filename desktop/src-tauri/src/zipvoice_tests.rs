@@ -105,7 +105,9 @@ fn zipvoice_synthesize_local() {
 
     let text = "小米的价值观是真诚, 热爱. 真诚，就是不欺人也不自欺. 热爱, 就是全心投入并享受其中.";
     let t1 = Instant::now();
-    let wav = engine.synthesize(text, ref_text, &pcm, "zh", DEFAULT_SPEED, DEFAULT_GUIDANCE).expect("synth");
+    let wav = engine
+        .synthesize(text, ref_text, &pcm, "zh", DEFAULT_SPEED, DEFAULT_GUIDANCE)
+        .expect("synth");
     let dur = wav.len() as f32 / SR as f32;
     println!(
         "synth {:.2}s audio in {:.2}s",
@@ -122,9 +124,20 @@ fn zipvoice_synthesize_local() {
     crate::clone::write_wav(&out_path, &wav, SR).expect("write wav");
     let whisper = project_root().join("models/whisper-cpp/ggml-medium-q5_0.bin");
     if whisper.is_file() {
-        let tr = crate::stt::transcribe_file(&whisper, &out_path, "zh", &crate::hotwords::HotwordSet::empty(), None).expect("transcribe");
+        let tr = crate::stt::transcribe_file(
+            &whisper,
+            &out_path,
+            "zh",
+            &crate::hotwords::HotwordSet::empty(),
+            None,
+        )
+        .expect("transcribe");
         println!("roundtrip: {}", tr.text);
-        assert!(tr.text.contains("小米"), "unexpected roundtrip: {}", tr.text);
+        assert!(
+            tr.text.contains("小米"),
+            "unexpected roundtrip: {}",
+            tr.text
+        );
     }
 }
 
@@ -148,7 +161,9 @@ fn zipvoice_synthesize_english_local() {
     };
     let mut engine = Engine::load(&dir).expect("load zipvoice");
     let text = "Hello, this is a local voice cloning test. It should work properly.";
-    let wav = engine.synthesize(text, ref_text, &pcm, "en", DEFAULT_SPEED, DEFAULT_GUIDANCE).expect("synth en");
+    let wav = engine
+        .synthesize(text, ref_text, &pcm, "en", DEFAULT_SPEED, DEFAULT_GUIDANCE)
+        .expect("synth en");
     let dur = wav.len() as f32 / SR as f32;
     println!("en synth: {dur:.2}s");
     assert!(dur > 1.0);
@@ -158,7 +173,14 @@ fn zipvoice_synthesize_english_local() {
     crate::clone::write_wav(&out_path, &wav, SR).expect("write wav");
     let whisper = project_root().join("models/whisper-cpp/ggml-medium-q5_0.bin");
     if whisper.is_file() {
-        let tr = crate::stt::transcribe_file(&whisper, &out_path, "en", &crate::hotwords::HotwordSet::empty(), None).expect("transcribe");
+        let tr = crate::stt::transcribe_file(
+            &whisper,
+            &out_path,
+            "en",
+            &crate::hotwords::HotwordSet::empty(),
+            None,
+        )
+        .expect("transcribe");
         println!("en roundtrip: {}", tr.text);
         let lower = tr.text.to_lowercase();
         assert!(

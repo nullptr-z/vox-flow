@@ -303,17 +303,22 @@ async function handleTranscription(res, opts = {}) {
   const rawText = (res && res.text) || "";
   const text = rawText.trim();
   const area = $("text");
+  const sourceLabel = opts.source === "mobile" ? "手机" : "";
   state.lastCorrection = (res && res.correction) || null;
 
   if (opts.append) {
     const existing = area.value.trimEnd();
     const baseChar = textCharLength(existing) + (existing ? 1 : 0);
     area.value = existing ? `${existing}\n${text}` : text;
+    state.lastCorrectionBaseChar = baseChar;
+    state.lastCorrectionInserted = text;
     const added = reviewsForTranscription(res, baseChar, text);
     state.pendingReviews.push(...added);
     area.scrollTop = area.scrollHeight;
   } else {
     area.value = rawText;
+    state.lastCorrectionBaseChar = 0;
+    state.lastCorrectionInserted = rawText;
     state.pendingReviews = reviewsForTranscription(res, 0, rawText);
   }
 
@@ -324,11 +329,12 @@ async function handleTranscription(res, opts = {}) {
   updateCharCount();
 
   if (!text) {
-    setStatus("未识别到有效语音");
+    setStatus(sourceLabel ? `${sourceLabel}未识别到有效语音` : "未识别到有效语音");
     return;
   }
 
-  const steps = [];
+  const doneLabel = sourceLabel ? `${sourceLabel}转写已同步到电脑` : "转写完成";
+  const steps = sourceLabel ? [doneLabel] : [];
   if (state.settings.auto_copy) {
     try {
       await invoke("copy_to_clipboard", { text });
@@ -350,8 +356,9 @@ async function handleTranscription(res, opts = {}) {
       setStatus(steps.join(" · "), "ok");
     }
   } else {
+    if (!steps.length) steps.push(doneLabel);
     setDot("ok");
-    setStatus(steps.length ? steps.join(" · ") : "转写完成", "ok");
+    setStatus(steps.join(" · "), "ok");
   }
 }
 
@@ -368,6 +375,13 @@ const TRACE_KIND_LABELS = {
   common_relaxed: "常用词",
   rare_relaxed: "稀有词",
   custom: "自定义热词",
+};
+
+const TRACE_REASON_LABELS = {
+  best_candidate_clearly_beats_original: "最佳候选明显优于保留原文，已自动采用",
+  original_and_candidate_both_have_evidence: "原文和候选都有依据，暂保留原文待你确认",
+  no_candidate_cleared_decision_threshold: "候选证据不足，保留原文",
+  user_confirmed_candidate: "已由你手动确认采用",
 };
 
 function traceElement(tag, className, text) {
@@ -400,7 +414,216 @@ function traceCandidateMeta(candidate) {
     const gain = Number(candidate.model_gain);
     parts.push(`模型增益 ${gain >= 0 ? "+" : ""}${gain.toFixed(2)}`);
   }
+  const total = Number(candidate.evidence && candidate.evidence.total);
+  if (Number.isFinite(total) && total !== 0) {
+    parts.push(`综合评分 ${total >= 0 ? "+" : ""}${total.toFixed(2)}`);
+  }
   return parts.join(" · ");
+}
+
+function traceDecisionForGroup(trace, group) {
+  if (!trace || !Array.isArray(trace.decisions)) return null;
+  return (
+    trace.decisions.find(
+      (decision) => decision.start === group.start && decision.end === group.end
+    ) || null
+  );
+}
+
+function tracePositionLabel(start, end) {
+  const from = Number(start);
+  const to = Number(end);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || to <= from) return "";
+  return from + 1 === to ? `第 ${from + 1} 字` : `第 ${from + 1}–${to} 字`;
+}
+
+function traceExpectedText(decision) {
+  if (!decision) return "";
+  return decision.decision === "auto_correct"
+    ? String(decision.selected || "")
+    : String(decision.original || "");
+}
+
+function traceDisplayRangeValid(trace, decision) {
+  if (!trace || !decision) return false;
+  const chars = Array.from(trace.corrected_text || "");
+  const start = Number(decision.display_start);
+  const end = Number(decision.display_end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > chars.length) {
+    return false;
+  }
+  const expected = traceExpectedText(decision);
+  return Boolean(expected) && chars.slice(start, end).join("") === expected;
+}
+
+// Map a decision's range in `corrected_text` back into the exact string that
+// was inserted into the textarea (trimmed appends and untrimmed replacements
+// differ only by surrounding whitespace).
+function mapDisplayRangeToInserted(trace, inserted, decision) {
+  const canonical = (trace && trace.corrected_text) || "";
+  const start = Number(decision.display_start);
+  const end = Number(decision.display_end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start) {
+    return null;
+  }
+  const expected = traceExpectedText(decision);
+  let range = null;
+  if (canonical === inserted) {
+    range = { start, end };
+  } else {
+    const canonicalChars = Array.from(canonical);
+    const insertedChars = Array.from(inserted);
+    if (canonical.trim() === inserted.trim()) {
+      const canonicalLeading = canonicalChars.length - Array.from(canonical.trimStart()).length;
+      const insertedLeading = insertedChars.length - Array.from(inserted.trimStart()).length;
+      range = {
+        start: start - canonicalLeading + insertedLeading,
+        end: end - canonicalLeading + insertedLeading,
+      };
+    }
+  }
+  if (
+    range &&
+    range.start >= 0 &&
+    range.end >= range.start &&
+    sliceChars(inserted, range.start, range.end) === expected
+  ) {
+    return range;
+  }
+  const at = expected ? inserted.indexOf(expected) : -1;
+  if (at >= 0) {
+    const fallbackStart = textCharLength(inserted.slice(0, at));
+    return { start: fallbackStart, end: fallbackStart + textCharLength(expected) };
+  }
+  return null;
+}
+
+async function locateTraceDecision(trace, decision) {
+  if (trace !== state.lastCorrection) {
+    setStatus("只能定位最近一次转写", "error");
+    return;
+  }
+  const inserted = state.lastCorrectionInserted || "";
+  const local = mapDisplayRangeToInserted(trace, inserted, decision);
+  const expected = traceExpectedText(decision);
+  if (!traceDisplayRangeValid(trace, decision) || !local || !expected) {
+    setStatus("该候选与已采用修改重叠，修正后正文里没有独立区间", "error");
+    return;
+  }
+  const start = state.lastCorrectionBaseChar + local.start;
+  const end = state.lastCorrectionBaseChar + local.end;
+  const area = $("text");
+  if (sliceChars(area.value, start, end) !== expected) {
+    setStatus("正文已修改，原来的位置可能已经变化", "error");
+    return;
+  }
+  await closeTrace();
+  const startUnit = charToCodeUnit(area.value, start);
+  const endUnit = charToCodeUnit(area.value, end);
+  area.focus();
+  area.setSelectionRange(startUnit, endUnit);
+  const lineHeight = parseFloat(window.getComputedStyle(area).lineHeight) || 24;
+  const line = area.value.slice(0, startUnit).split("\n").length - 1;
+  area.scrollTop = Math.max(0, (line - 2) * lineHeight);
+  setStatus(`已定位：${expected}`, "ok");
+}
+
+function revealTraceGroup(key) {
+  const container = $("traceGroups");
+  if (!container) return;
+  const target = Array.from(container.children).find(
+    (el) => el.dataset && el.dataset.traceKey === key
+  );
+  if (!target) return;
+  target.open = true;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("trace-group-flash");
+  // Force the animation to restart when the same highlight is clicked twice.
+  void target.offsetWidth;
+  target.classList.add("trace-group-flash");
+  setTimeout(() => target.classList.remove("trace-group-flash"), 1400);
+}
+
+function renderTraceHighlightedText(el, trace) {
+  const text = (trace && trace.corrected_text) || "";
+  const chars = Array.from(text);
+  el.textContent = "";
+  if (!trace || !Array.isArray(trace.decisions)) {
+    el.textContent = text;
+    return;
+  }
+  const highlights = [];
+  for (const decision of trace.decisions) {
+    if (decision.decision !== "auto_correct" && decision.decision !== "needs_review") {
+      continue;
+    }
+    const start = Number(decision.display_start);
+    const end = Number(decision.display_end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > chars.length) {
+      continue;
+    }
+    const expected = traceExpectedText(decision);
+    if (!expected || chars.slice(start, end).join("") !== expected) continue;
+    highlights.push({
+      start,
+      end,
+      key: `${decision.start}:${decision.end}`,
+      kind: decision.decision,
+      decision,
+    });
+  }
+  highlights.sort((a, b) => a.start - b.start || a.end - b.end);
+
+  let cursor = 0;
+  for (const highlight of highlights) {
+    if (highlight.start < cursor) continue;
+    el.appendChild(document.createTextNode(chars.slice(cursor, highlight.start).join("")));
+    const mark = traceElement(
+      "span",
+      `trace-inline-hit ${highlight.kind === "auto_correct" ? "auto" : "review"}`,
+      chars.slice(highlight.start, highlight.end).join("")
+    );
+    mark.tabIndex = 0;
+    mark.setAttribute("role", "button");
+    mark.title =
+      highlight.kind === "auto_correct"
+        ? `${highlight.decision.original} → ${highlight.decision.selected}，点击查看候选`
+        : `${highlight.decision.original}：待确认，点击查看候选`;
+    const reveal = () => revealTraceGroup(highlight.key);
+    mark.addEventListener("click", reveal);
+    mark.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        reveal();
+      }
+    });
+    el.appendChild(mark);
+    cursor = highlight.end;
+  }
+  el.appendChild(document.createTextNode(chars.slice(cursor).join("")));
+}
+
+function traceContextElement(trace, decision) {
+  if (!decision) return null;
+  const text = (trace && trace.corrected_text) || "";
+  const chars = Array.from(text);
+  const start = Number(decision.display_start);
+  const end = Number(decision.display_end);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > chars.length) {
+    return null;
+  }
+  const expected = traceExpectedText(decision);
+  if (!expected || chars.slice(start, end).join("") !== expected) return null;
+  const radius = 16;
+  const from = Math.max(0, start - radius);
+  const to = Math.min(chars.length, end + radius);
+  const context = traceElement("div", "trace-context");
+  if (from > 0) context.appendChild(document.createTextNode("…"));
+  context.appendChild(document.createTextNode(chars.slice(from, start).join("")));
+  context.appendChild(traceElement("span", "trace-context-hit", chars.slice(start, end).join("")));
+  context.appendChild(document.createTextNode(chars.slice(end, to).join("")));
+  if (to < chars.length) context.appendChild(document.createTextNode("…"));
+  return context;
 }
 
 function renderPendingReviews() {
@@ -544,7 +767,7 @@ function renderCorrectionTrace() {
 
   renderPendingReviews();
   asr.textContent = trace ? trace.asr_text || "" : "";
-  corrected.textContent = trace ? trace.corrected_text || "" : "";
+  renderTraceHighlightedText(corrected, trace);
   container.textContent = "";
 
   const groups = trace && Array.isArray(trace.groups) ? trace.groups : [];
@@ -576,14 +799,17 @@ function renderCorrectionTrace() {
   const modelCount = groups.filter((g) =>
     (g.candidates || []).some((c) => c.source === "model")
   ).length;
-  stats.textContent = `${groups.length} 组候选 · 采用 ${selectedCount} 处修改 · 热词 ${hotwordCount} 组 · 模型纠错 ${modelCount} 组`;
+  stats.textContent = `${groups.length} 组候选 · 采用 ${selectedCount} 处修改 · 热词 ${hotwordCount} 组 · 模型纠错 ${modelCount} 组 · 点击“修正后”的高亮可查看对应位置`;
 
   for (const group of groups) {
     const needsReview = group.decision === "needs_review";
+    const decision = traceDecisionForGroup(trace, group);
+    const key = `${group.start}:${group.end}`;
     const details = traceElement(
       "details",
       "trace-group" + (needsReview ? " needs-review" : "")
     );
+    details.dataset.traceKey = key;
     details.open = Boolean(group.selected) || needsReview;
     const summary = traceElement("summary");
     summary.appendChild(
@@ -600,6 +826,12 @@ function renderCorrectionTrace() {
     if (needsReview) {
       summary.appendChild(traceElement("span", "trace-badge", "待确认"));
     }
+    const position = decision && traceDisplayRangeValid(trace, decision)
+      ? tracePositionLabel(decision.display_start, decision.display_end)
+      : tracePositionLabel(group.start, group.end);
+    if (position) {
+      summary.appendChild(traceElement("span", "trace-group-position", position));
+    }
     summary.appendChild(
       traceElement(
         "span",
@@ -610,6 +842,42 @@ function renderCorrectionTrace() {
     details.appendChild(summary);
 
     const body = traceElement("div", "trace-group-body");
+    const location = traceElement("div", "trace-location");
+    const sourcePosition = tracePositionLabel(group.start, group.end);
+    const displayPosition = decision
+      ? tracePositionLabel(decision.display_start, decision.display_end)
+      : "";
+    const locationParts = [];
+    if (sourcePosition) locationParts.push(`音转文原文${sourcePosition}`);
+    const displayValid = decision && traceDisplayRangeValid(trace, decision);
+    if (displayValid && displayPosition) {
+      locationParts.push(`修正后${displayPosition}`);
+    } else if (decision) {
+      locationParts.push("与已采用修改重叠，修正后无独立区间");
+    }
+    location.appendChild(document.createTextNode(locationParts.join(" · ")));
+    if (displayValid) {
+      const locateButton = traceElement("button", "trace-link-btn", "定位到正文");
+      locateButton.type = "button";
+      locateButton.addEventListener("click", () => locateTraceDecision(trace, decision));
+      location.appendChild(locateButton);
+    }
+    body.appendChild(location);
+
+    const context = traceContextElement(trace, decision);
+    if (context) body.appendChild(context);
+
+    const reason = TRACE_REASON_LABELS[group.reason];
+    if (reason) body.appendChild(traceElement("div", "trace-reason", reason));
+
+    const candidateCount = (group.candidates || []).length;
+    body.appendChild(
+      traceElement(
+        "div",
+        "trace-candidates-title",
+        `候选明细（${candidateCount} 个${group.selected ? `，最终采用“${group.selected}”` : ""}）`
+      )
+    );
     for (const candidate of group.candidates || []) {
       const row = traceElement(
         "div",
@@ -786,6 +1054,9 @@ async function initEvents() {
   });
   await tauri.event.listen("continuous-result", (event) => {
     handleTranscription(event.payload, { append: true });
+  });
+  await tauri.event.listen("mobile-transcription", (event) => {
+    handleTranscription(event.payload, { append: true, source: "mobile" });
   });
   await tauri.event.listen("continuous-error", (event) => {
     setStatus(String(event.payload), "error");
