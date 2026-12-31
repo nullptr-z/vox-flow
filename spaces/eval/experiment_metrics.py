@@ -158,7 +158,9 @@ def expected_local_text(row, start, end):
     alignment = gold_alignment(row)
     if alignment is None:
         return None
-    return _apply_inside(source, start, end, alignment.edits)
+    return _apply_inside(
+        source, start, end, [edit for edit in alignment.edits if edit.in_scope]
+    )
 
 
 def observed_local_text(row, start, end):
@@ -168,7 +170,9 @@ def observed_local_text(row, start, end):
     if not (0 <= start <= end <= len(source)):
         return None
     alignment = align_texts(source, row.get("output", ""))
-    return _apply_inside(source, start, end, alignment.edits)
+    return _apply_inside(
+        source, start, end, [edit for edit in alignment.edits if edit.in_scope]
+    )
 
 
 def span_correct(row, start, end):
@@ -283,13 +287,23 @@ def residual_records(row):
 
 def _row_edit_state(row):
     attribution = attribute_row(row)
-    gold = {_key(item["edit"]): item for item in attribution["gold_edits"]}
-    observed = {_key(item): item for item in observed_edits(row)}
+    gold = {
+        _key(item["edit"]): item
+        for item in attribution["gold_edits"]
+        if item.get("in_scope", True) and not item.get("alignment_review")
+    }
+    observed = {
+        _key(item): item
+        for item in observed_edits(row)
+        if item.in_scope
+    }
     gold_keys = set(gold)
     fixed = {
         _key(item["edit"])
         for item in attribution["gold_edits"]
-        if item.get("fixed")
+        if item.get("in_scope", True)
+        and not item.get("alignment_review")
+        and item.get("fixed")
     }
     return {
         "attribution": attribution,

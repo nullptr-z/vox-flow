@@ -36,6 +36,10 @@
   python3 spaces/eval/run_eval.py --sample 50 --typo --zh-lm
   python3 spaces/eval/run_eval.py --ids 1,3,71
 
+前后鼻音专项（独立评测，不进入发布分母；只收录真正的前后鼻音对比例句）：
+  python3 spaces/eval/run_eval.py --eval spaces/eval/nasal_eval.jsonl --config --hotwords \
+      --glossary spaces/eval/wow_extra.tsv --glossary spaces/eval/nasal_glossary.tsv
+
 阶段 A（独立挑战集，不进入发布分母）：
   python3 spaces/eval/run_eval.py --challenge --determinism-check --config
   python3 spaces/eval/run_eval.py --challenge --oracle --config

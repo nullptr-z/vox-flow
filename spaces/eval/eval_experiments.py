@@ -112,7 +112,10 @@ def _supported_gold_edits(row, only_recalled=False):
         # The gold sentence may be valid, but its supported-edit boundaries are
         # not.  Do not construct oracle candidates or gold-cleaned context from
         # a guessed LCS script; require human-reviewed alignment first.
-        return [], sum(1 for edit in alignment.edits if not edit.supported), True
+        return [], sum(
+            1 for edit in alignment.edits
+            if edit.in_scope and not edit.supported
+        ), True
     attribution = {
         (item["edit"]["source_start"], item["edit"]["source_end"],
          item["edit"]["gold_text"], item["edit"]["type"]): item
@@ -121,6 +124,8 @@ def _supported_gold_edits(row, only_recalled=False):
     edits = []
     unsupported = 0
     for edit in alignment.edits:
+        if not edit.in_scope:
+            continue
         if not edit.supported:
             unsupported += 1
             continue
@@ -653,9 +658,13 @@ def lifecycle_by_challenge_group(rows):
                 "rows",
                 "gold_applicable_rows",
                 "gold_edit_total",
+                "actionable_edit_total",
                 "fixed_count",
                 "residual_count",
                 "false_edit_count",
+                "alignment_review_count",
+                "out_of_scope_edit_total",
+                "capability_unsupported_edit_total",
                 "stage_counts",
                 "residual_stage_counts",
             )

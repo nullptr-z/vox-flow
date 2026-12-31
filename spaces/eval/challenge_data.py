@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from experiment_errors import ExperimentError
+from edit_alignment import alignment_from_gold_edits
 
 
 CHALLENGE_GROUPS = {
@@ -56,6 +57,29 @@ def validate_challenge_rows(rows):
             )
         if row.get("expected") == "A" and not isinstance(row.get("corrected"), str):
             problems.append(f"line {index}: A-tier corrected gold is required")
+        if "gold_edits" in row:
+            if row.get("expected") != "A":
+                problems.append(
+                    f"line {index}: gold_edits are only valid for A-tier rows"
+                )
+            elif (
+                isinstance(row.get("asr_raw"), str)
+                and isinstance(row.get("corrected"), str)
+            ):
+                try:
+                    alignment_from_gold_edits(
+                        row["asr_raw"], row["corrected"], row["gold_edits"]
+                    )
+                except (TypeError, ValueError) as exc:
+                    problems.append(f"line {index}: invalid gold_edits: {exc}")
+                if (
+                    isinstance(row.get("source_text"), str)
+                    and row["source_text"] != row["asr_raw"]
+                ):
+                    problems.append(
+                        f"line {index}: gold_edits require "
+                        "source_text == asr_raw"
+                    )
         if row.get("expected") == "B" and not row.get("ambiguity_note"):
             problems.append(f"line {index}: B-tier ambiguity_note is required")
         if row.get("expected") == "C" and row.get("challenge_group") == "clean_long":

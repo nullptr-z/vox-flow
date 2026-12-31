@@ -30,11 +30,16 @@ use ort::value::Tensor;
 use pinyin::{Pinyin, ToPinyin};
 
 mod eval_diagnostics;
+mod nasal;
 
 use crate::correct::{
     apply_candidate_edits, original_evidence, resolve_candidate_overlaps_with_reasons,
-    CandidateSelection, CandidateSource, CorrectionCandidate, Glossary, LifecycleLog,
-    MatchKind, RecallDrop, REVIEW_RUNNER_UP_MARGIN,
+    CandidateSelection, CandidateSource, CorrectionCandidate, Glossary, LifecycleLog, MatchKind,
+    RecallDrop, REVIEW_RUNNER_UP_MARGIN,
+};
+
+use nasal::{
+    CandidateScope, MARGIN_NEAR_NASAL, MARGIN_NEAR_NASAL_UNSUPPORTED, NASAL_CANDIDATES_PER_POS,
 };
 
 pub const MODEL_FILE: &str = "model_int8.onnx";
@@ -151,6 +156,9 @@ pub struct Engine {
     exact_groups: HashMap<String, Vec<(char, i64)>>,
     /// Tone-less pinyin -> other pinyin keys within edit distance (near).
     near_keys: HashMap<String, Vec<String>>,
+    /// Tone-less pinyin -> characters whose final is the matching
+    /// front/back nasal pair (an/ang, en/eng, in/ing, ...).
+    nasal_near_keys: HashMap<String, Vec<(char, i64)>>,
     cls_id: i64,
     sep_id: i64,
     mask_id: i64,
@@ -226,6 +234,7 @@ impl Engine {
             }
             near_keys.insert(a.clone(), list);
         }
+        let nasal_near_keys = nasal::build_near_keys(&exact_groups);
 
         crate::diag::log(&format!(
             "zh-lm model loaded: {:.2}s {} chars={} syllables={}",
@@ -240,6 +249,7 @@ impl Engine {
             char_ids,
             exact_groups,
             near_keys,
+            nasal_near_keys,
             cls_id,
             sep_id,
             mask_id,
@@ -259,22 +269,33 @@ impl Engine {
         self.unk_id
     }
 
-    /// Candidate characters with the same pinyin of `ch`, plus near-pinyin
-    /// syllables (`allow_near`); near candidates are only accepted with
-    /// dictionary-word support.
-    fn candidates(&self, ch: char, allow_near: bool) -> Vec<(char, i64)> {
+    /// Candidate characters for `ch` under the requested pinyin scope.
+    /// `Nasal` is intentionally separate from ordinary exact homophones so
+    /// the production proposal loop can preserve the exact-candidate order.
+    fn candidates(&self, ch: char, scope: CandidateScope) -> Vec<(char, i64)> {
         let Some(p) = plain_of(ch) else {
             return Vec::new();
         };
         let mut out: Vec<(char, i64)> = Vec::new();
-        if let Some(group) = self.exact_groups.get(p) {
-            out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+        if scope != CandidateScope::Nasal {
+            if let Some(group) = self.exact_groups.get(p) {
+                out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+            }
         }
-        if allow_near {
-            if let Some(near) = self.near_keys.get(p) {
-                for key in near {
-                    if let Some(group) = self.exact_groups.get(key) {
-                        out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+        match scope {
+            CandidateScope::Exact => {}
+            CandidateScope::Nasal => {
+                if let Some(group) = self.nasal_near_keys.get(p) {
+                    out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+                }
+            }
+            #[cfg(test)]
+            CandidateScope::BroadNear => {
+                if let Some(near) = self.near_keys.get(p) {
+                    for key in near {
+                        if let Some(group) = self.exact_groups.get(key) {
+                            out.extend(group.iter().copied().filter(|(c, _)| *c != ch));
+                        }
                     }
                 }
             }
@@ -413,7 +434,12 @@ impl Engine {
 
                 let orig_pinyin = plain_of(orig);
                 let orig_support = word_support(&chars, ci, orig);
-                let mut cands = self.candidates(orig, ALLOW_NEAR_PINYIN);
+                let scope = if ALLOW_NEAR_PINYIN {
+                    CandidateScope::BroadNear
+                } else {
+                    CandidateScope::Exact
+                };
+                let mut cands = self.candidates(orig, scope);
                 cands.sort_by(|a, b| {
                     row[b.1 as usize]
                         .partial_cmp(&row[a.1 as usize])
@@ -781,22 +807,33 @@ impl Engine {
                 let orig_pinyin = plain_of(orig);
                 let orig_support = word_support(&chars, ci, orig);
                 let (hard_proper, name_like) = Self::name_context(&chars, ci);
-                let mut cands = self.candidates(orig, false);
-                cands.sort_by(|a, b| {
-                    row[b.1 as usize]
-                        .partial_cmp(&row[a.1 as usize])
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                });
-                for (cand, cand_id) in cands.into_iter().take(CANDIDATES_PER_POS) {
+                let by_logit = |cands: &mut Vec<(char, i64)>| {
+                    cands.sort_by(|a, b| {
+                        row[b.1 as usize]
+                            .partial_cmp(&row[a.1 as usize])
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                };
+                // Build exact and nasal shortlists separately so nasal candidates
+                // cannot crowd exact homophones out, then let the model's
+                // contextual logits rank both relations.
+                let mut cands = self.candidates(orig, CandidateScope::Exact);
+                by_logit(&mut cands);
+                cands.truncate(CANDIDATES_PER_POS);
+                let mut nasal_cands = self.candidates(orig, CandidateScope::Nasal);
+                by_logit(&mut nasal_cands);
+                nasal_cands.truncate(NASAL_CANDIDATES_PER_POS);
+                cands.extend(nasal_cands);
+                by_logit(&mut cands);
+                for (cand, cand_id) in cands {
                     let gain = row[cand_id as usize] - orig_logit;
                     if gain <= 0.0 {
                         record_probe(ci, cand, gain, "not_generated", "non_positive_gain");
                         continue;
                     }
                     let exact = orig_pinyin.is_some() && plain_of(cand) == orig_pinyin;
-                    // The generic stage only proposes exact homophones. Near
-                    // pinyin is reserved for explicit glossary candidates.
-                    if !exact {
+                    let nasal = nasal::is_pair(orig, cand);
+                    if !exact && !nasal {
                         record_probe(
                             ci,
                             cand,
@@ -816,33 +853,62 @@ impl Engine {
                     }
                     let (accept, prior, reject_reason) = match (&orig_support, &cand_support) {
                         (None, Some((cf, word))) => {
-                            let min_gain = if name_like {
+                            let base_min = if name_like {
                                 MARGIN_NAME_COMMON_WORD
                             } else {
                                 MARGIN_NEW_WORD
                             };
-                            let nominal = !name_like || is_nominal_word(word);
+                            let min_gain = if nasal {
+                                base_min.max(MARGIN_NEAR_NASAL)
+                            } else {
+                                base_min
+                            };
+                            let nominal = if name_like {
+                                is_nominal_word(word)
+                                    || gain >= MARGIN_NEAR_NASAL_UNSUPPORTED
+                            } else {
+                                true
+                            };
                             (
                                 *cf >= MIN_NEW_WORD_FREQ && nominal && gain >= min_gain,
                                 1,
                                 "model_support_or_margin_rejected",
                             )
                         }
-                        (Some((of, _)), Some((cf, _))) => (
-                            gain >= MARGIN_REAL_WORD
-                                && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
-                                && *of <= MAX_REAL_WORD_ORIGINAL_FREQ,
-                            2,
-                            "real_word_margin_rejected",
-                        ),
+                        (Some((of, _)), Some((cf, _))) => {
+                            let min_gain = if nasal {
+                                MARGIN_REAL_WORD.max(MARGIN_NEAR_NASAL)
+                            } else {
+                                MARGIN_REAL_WORD
+                            };
+                            let accept = if nasal {
+                                // A front/back nasal slip can leave a valid
+                                // word (上船 → 上床). Context, not the 4x
+                                // frequency ratio used for real-word swaps,
+                                // decides these candidates.
+                                gain >= min_gain
+                            } else {
+                                gain >= min_gain
+                                    && *cf as f64 >= *of as f64 * REAL_WORD_FREQ_RATIO
+                                    && *of <= MAX_REAL_WORD_ORIGINAL_FREQ
+                            };
+                            (accept, 2, "real_word_margin_rejected")
+                        }
                         (Some(_), None) => (false, 0, "candidate_word_unsupported"),
                         (None, None) => {
                             let pos_conflict = prepositional_before_verb(&chars, ci);
-                            let recent_completion = completes_recent_term(&chars, ci, cand, recent);
-                            let threshold = if !name_like && (pos_conflict || recent_completion) {
-                                MARGIN_UNSUPPORTED_CONTEXT
+                            let recent_completion =
+                                completes_recent_term(&chars, ci, cand, recent);
+                            let base_threshold =
+                                if !name_like && (pos_conflict || recent_completion) {
+                                    MARGIN_UNSUPPORTED_CONTEXT
+                                } else {
+                                    MARGIN_UNSUPPORTED
+                                };
+                            let threshold = if nasal {
+                                base_threshold.max(MARGIN_NEAR_NASAL_UNSUPPORTED)
                             } else {
-                                MARGIN_UNSUPPORTED
+                                base_threshold
                             };
                             (
                                 gain >= threshold,
@@ -855,9 +921,14 @@ impl Engine {
                         record_probe(ci, cand, gain, "not_generated", reject_reason);
                         continue;
                     }
-                    // A recognized proper-name token is never changed by the generic
-                    // stage; only an explicit glossary candidate may do that.
-                    if hard_proper {
+                    // A recognized proper-name token is otherwise left to the explicit
+                    // glossary path. A high-margin candidate that forms a
+                    // dictionary word may still be a common-word ASR error
+                    // hiding inside a surname-like token (干静 → 干净).
+                    if hard_proper
+                        && !(cand_support.is_some()
+                            && gain >= MARGIN_NEAR_NASAL_UNSUPPORTED)
+                    {
                         record_probe(
                             ci,
                             cand,
@@ -867,7 +938,8 @@ impl Engine {
                         );
                         continue;
                     }
-                    let context_supported = !name_like
+                    let context_supported = exact
+                        && !name_like
                         && (prepositional_before_verb(&chars, ci)
                             || completes_recent_term(&chars, ci, cand, recent));
                     let mut candidate = CorrectionCandidate::new(
@@ -878,11 +950,16 @@ impl Engine {
                         CandidateSource::Model,
                         prior,
                         None,
-                        true,
+                        exact,
                     );
                     candidate.model_gain = gain;
                     candidate.context_supported = context_supported;
-                    candidate.decision_threshold = if context_supported {
+                    candidate.decision_threshold = if !exact {
+                        match prior {
+                            1 | 2 => MARGIN_NEAR_NASAL,
+                            _ => MARGIN_NEAR_NASAL_UNSUPPORTED,
+                        }
+                    } else if context_supported {
                         MARGIN_UNSUPPORTED_CONTEXT
                     } else {
                         match prior {
@@ -1467,6 +1544,23 @@ mod tests {
     }
 
     #[test]
+    fn nasal_candidate_scope_contains_front_back_pair() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            eprintln!("skip: zh-lm model missing");
+            return;
+        }
+        let engine = Engine::load(&dir).expect("load zh-lm");
+        let nasals = engine.candidates('征', CandidateScope::Nasal);
+        assert!(
+            nasals.iter().any(|(ch, _)| *ch == '真'),
+            "zheng -> zhen should be a nasal candidate"
+        );
+        let exact = engine.candidates('征', CandidateScope::Exact);
+        assert!(!exact.iter().any(|(ch, _)| *ch == '真'));
+    }
+
+    #[test]
     fn chunk_ranges_split_sentences() {
         let text = "第一句。第二句！";
         let ranges = chunk_ranges(text);
@@ -1685,6 +1779,56 @@ mod tests {
             }
         }
         assert!(mismatches.is_empty(), "mismatches: {mismatches:?}");
+    }
+
+    #[test]
+    fn corrects_front_back_nasal_errors_local() {
+        let dir = model_dir();
+        if !dir.join(MODEL_FILE).is_file() || !dir.join(VOCAB_FILE).is_file() {
+            eprintln!("skip: zh-lm model missing");
+            return;
+        }
+        let mut engine = Engine::load(&dir).expect("load zh-lm");
+        let cases = [
+            ("这件衣服很星，我很喜欢。", "这件衣服很新，我很喜欢。"),
+            ("他有一颗善良的星。", "他有一颗善良的心。"),
+            ("该上船睡觉了。", "该上床睡觉了。"),
+            ("祝你称星如意。", "祝你称心如意。"),
+            ("今天的天气很翁暖。", "今天的天气很温暖。"),
+            ("他每天都去操厂锻炼。", "他每天都去操场锻炼。"),
+            ("这里有一个展览光。", "这里有一个展览馆。"),
+            ("黄迎大家参加会议。", "欢迎大家参加会议。"),
+            ("这件事情需要认正处理。", "这件事情需要认真处理。"),
+            ("这件衣服很合生。", "这件衣服很合身。"),
+            ("这件衣服很干净。", "这件衣服很干净。"),
+            ("欢迎大家参加会议。", "欢迎大家参加会议。"),
+            ("这里有一个展览馆。", "这里有一个展览馆。"),
+        ];
+        for (input, expected) in cases {
+            let got = engine
+                .correct_with_candidates(input, Vec::new(), None, &[], None)
+                .expect("candidate correction");
+            assert_eq!(got, expected, "input: {input}");
+        }
+
+        let selection = engine
+            .correct_with_candidates_traced(
+                "他有一颗善良的星。",
+                Vec::new(),
+                Vec::new(),
+                None,
+                &[],
+                None,
+            )
+            .expect("traced candidate correction");
+        let nasal = selection
+            .candidates
+            .iter()
+            .find(|cand| cand.replacement == "心")
+            .expect("nasal candidate");
+        assert!(!nasal.exact_pinyin);
+        assert_eq!(nasal.pinyin_relation, "near");
+        assert!(nasal.near_count >= 1);
     }
 
     #[test]

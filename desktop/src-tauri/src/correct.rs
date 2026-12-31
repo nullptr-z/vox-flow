@@ -24,6 +24,7 @@ mod trace;
 pub(crate) use eval_diagnostics::{OracleEdit, OracleMode};
 use eval_diagnostics::correct_with_model_impl;
 pub(crate) use trace::{CandidateSelection, LifecycleLog};
+pub(crate) use pinyin_util::front_back_nasal_plain;
 
 pub use eval_diagnostics::{
     correct_with_frozen_candidates_diagnostics, correct_with_model_diagnostics,
@@ -481,6 +482,14 @@ impl Glossary {
             if pw.plain() == pt.plain() {
                 if tone_of(pw) != tone_of(pt) {
                     tone_diffs += 1;
+                }
+            } else if front_back_nasal_plain(pw.plain(), pt.plain()) {
+                near += 1;
+                if tone_of(pw) != tone_of(pt) {
+                    tone_diffs += 1;
+                }
+                if near > 1 {
+                    return None;
                 }
             } else if restricted_near_syllable(pw, pt) {
                 near += 1;
@@ -2467,6 +2476,17 @@ mod tests {
                 .iter()
                 .any(|c| c.replacement == "弱水三千")
         );
+    }
+
+    #[test]
+    fn full_term_front_back_nasal_covers_uang() {
+        let g = Glossary::new_mixed(["展览馆"], Vec::<String>::new());
+        let candidates = propose_corrections("这里有一个展览光。", false, Some(&g), &[]);
+        assert!(candidates.iter().any(|c| {
+            c.replacement == "展览馆"
+                && c.kind == Some(MatchKind::NearPhrase)
+                && !c.exact_pinyin
+        }));
     }
 
     #[test]

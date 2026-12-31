@@ -64,6 +64,28 @@ pub(super) fn near_syllable(a: Pinyin, b: Pinyin) -> bool {
     pinyin_edit_distance(pa, pb) <= 2
 }
 
+/// Normalize only the standard front/back nasal final pairs. The initial is
+/// kept intact: this is shared by lexicon recall and the general model's
+/// candidate generator, so `zhuan/zhang` must not collapse into one syllable.
+fn nasal_final_key(plain: &str) -> Option<String> {
+    let initial = initial_of(plain);
+    let final_part = match &plain[initial.len()..] {
+        "an" | "ang" => "an",
+        "en" | "eng" => "en",
+        "in" | "ing" => "in",
+        "ian" | "iang" => "ian",
+        "uan" | "uang" => "uan",
+        "uen" | "ueng" => "uen",
+        _ => return None,
+    };
+    Some(format!("{initial}{final_part}"))
+}
+
+/// Whether two tone-less syllables differ only by a front/back nasal final.
+pub(crate) fn front_back_nasal_plain(a: &str, b: &str) -> bool {
+    a != b && nasal_final_key(a).is_some() && nasal_final_key(a) == nasal_final_key(b)
+}
+
 /// Canonical key for the small set of near-syllable groups allowed inside a
 /// complete multi-character lexicon entry. This is deliberately narrower than
 /// a global fuzzy-pinyin expansion: only one syllable per term may use it, and
@@ -83,6 +105,8 @@ pub(super) fn near_group_key(plain: &str) -> String {
         "eng" => "en",
         "ing" => "in",
         "iang" => "ian",
+        "uang" => "uan",
+        "ueng" => "uen",
         other => other,
     };
     format!("{initial}{final_part}")
@@ -141,6 +165,12 @@ pub(super) fn pinyin_profile(source: &str, replacement: &str) -> PinyinProfile {
                     profile.tone_diffs += 1;
                 }
             }
+            (Some(pa), Some(pb)) if front_back_nasal_plain(pa.plain(), pb.plain()) => {
+                if tone_of(pa) != tone_of(pb) {
+                    profile.tone_diffs += 1;
+                }
+                profile.near += 1;
+            }
             (Some(pa), Some(pb)) if restricted_near_syllable(pa, pb) => {
                 profile.near += 1;
             }
@@ -164,4 +194,42 @@ pub(super) fn same_pinyin_text(a: &str, b: &str) -> bool {
                 (Some(pa), Some(pb)) => pa.plain() == pb.plain(),
                 _ => false,
             })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn front_back_nasal_pairs_cover_standard_finals() {
+        for (a, b) in [
+            ("zhan", "zhang"),
+            ("shen", "sheng"),
+            ("xin", "xing"),
+            ("xian", "xiang"),
+            ("guan", "guang"),
+            ("wen", "weng"),
+            ("zhen", "zheng"),
+        ] {
+            assert!(front_back_nasal_plain(a, b), "{a} / {b}");
+            assert!(front_back_nasal_plain(b, a), "{b} / {a}");
+        }
+        assert!(!front_back_nasal_plain("zhuan", "zhang"));
+        assert!(!front_back_nasal_plain("nan", "lang"));
+        assert!(!front_back_nasal_plain("zhen", "zhen"));
+    }
+
+    #[test]
+    fn front_back_nasal_model_relation_allows_tone_changes() {
+        let zhen = '真'.to_pinyin().expect("pinyin");
+        let zheng = '正'.to_pinyin().expect("pinyin");
+        assert_ne!(tone_of(zhen), tone_of(zheng));
+        assert!(front_back_nasal_plain(zhen.plain(), zheng.plain()));
+    }
+
+    #[test]
+    fn near_group_covers_uang_and_ueng() {
+        assert_eq!(near_group_key("guang"), near_group_key("guan"));
+        assert_eq!(near_group_key("weng"), near_group_key("wen"));
+    }
 }

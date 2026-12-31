@@ -28,6 +28,35 @@
       "type": "string",
       "description": "A 档唯一金标；B 档不强制唯一金标；C 档通常等于原始 ASR。"
     },
+    "gold_edits": {
+      "type": "array",
+      "description": "可选的人工编辑金标。提供时优先于 LCS；按 source_start/source_end 应用到 asr_raw 后必须恰好等于 corrected。",
+      "items": {
+        "type": "object",
+        "required": ["source_start", "source_end", "gold_text"],
+        "properties": {
+          "source_start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_end": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_text": {
+            "type": "string",
+            "description": "建议填写；填写时必须等于 asr_raw[source_start:source_end]。"
+          },
+          "gold_text": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      }
+    },
     "expected": {
       "enum": ["A", "B", "C"]
     },

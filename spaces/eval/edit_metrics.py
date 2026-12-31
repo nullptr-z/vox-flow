@@ -14,6 +14,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from edit_alignment import (
     Edit,
     align_texts,
+    alignment_from_gold_edits,
     candidate_edit_dicts,
     find_window_occurrences,
 )
@@ -30,6 +31,9 @@ STAGE_RANK = {
 }
 LIFECYCLE_STAGES = tuple(STAGE_RANK)
 SUPPORTED_EDIT_TYPE = "replace"
+OUT_OF_SCOPE_PUNCTUATION = "out_of_scope_punctuation"
+ALIGNMENT_REVIEW = "alignment_review"
+CAPABILITY_UNSUPPORTED = "edit_capability_unsupported"
 
 
 def trace_source(row) -> Optional[str]:
@@ -38,12 +42,33 @@ def trace_source(row) -> Optional[str]:
 
 
 def gold_alignment(row):
-    """Return source -> gold alignment, or None for a non-unique gold tier."""
+    """Return source -> gold alignment, or None for a non-unique gold tier.
+
+    Human-reviewed ``gold_edits`` take precedence over LCS.  They are validated
+    against ``asr_raw`` and must rebuild ``corrected`` exactly.  LCS remains the
+    fallback for rows without that optional field.
+    """
     if row.get("expected") != "A":
         return None
     source = trace_source(row)
     if source is None:
         source = row.get("asr_raw", "")
+    if "gold_edits" in row:
+        raw = row.get("asr_raw", "")
+        try:
+            alignment = alignment_from_gold_edits(
+                raw, row.get("corrected", ""), row["gold_edits"]
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"row {row.get('id')}: invalid gold_edits: {exc}"
+            ) from exc
+        if source != raw:
+            raise ValueError(
+                f"row {row.get('id')}: gold_edits use asr_raw offsets but "
+                "trace.source_text differs"
+            )
+        return alignment
     return align_texts(source, row.get("corrected", ""))
 
 
@@ -204,13 +229,21 @@ def attribute_gold_edit(
     observed_keys: Optional[set] = None,
 ) -> Dict:
     key = edit.key()
-    supported = edit.type == SUPPORTED_EDIT_TYPE
+    in_scope = edit.in_scope
+    supported = in_scope and edit.type == SUPPORTED_EDIT_TYPE
     if observed_keys is None:
         observed_keys = {_edit_key(item) for item in observed_edits(row)}
     fixed = key in observed_keys
 
-    if not supported:
-        stage = "edit_capability_unsupported"
+    if not in_scope:
+        stage = OUT_OF_SCOPE_PUNCTUATION
+        recalled = False
+    elif not supported:
+        stage = (
+            ALIGNMENT_REVIEW
+            if edit.alignment_ambiguous
+            else CAPABILITY_UNSUPPORTED
+        )
         recalled = False
     else:
         lifecycle_stage = _best_lifecycle_stage(lifecycle_edits.get(key, []))
@@ -226,12 +259,17 @@ def attribute_gold_edit(
             "not_generated",
             "admission_rejected",
             "top_k_truncated",
-            "edit_capability_unsupported",
+            CAPABILITY_UNSUPPORTED,
+            ALIGNMENT_REVIEW,
+            OUT_OF_SCOPE_PUNCTUATION,
         }
 
     return {
         "edit": edit.to_dict(),
         "supported": supported,
+        "in_scope": in_scope,
+        "punctuation_only": edit.punctuation_only,
+        "alignment_review": stage == ALIGNMENT_REVIEW,
         "recalled": recalled,
         "fixed": fixed,
         "stage": stage,
@@ -264,13 +302,18 @@ def attribute_row(row) -> Dict:
             "observed_edits": [],
             "false_edits": [],
             "gold_count": 0,
+            "actionable_count": 0,
             "supported_count": 0,
             "unsupported_count": 0,
+            "capability_unsupported_count": 0,
+            "alignment_review_count": 0,
+            "out_of_scope_count": 0,
             "recalled_count": 0,
             "fixed_count": 0,
             "residual_count": 0,
             "false_edit_count": 0,
             "ambiguous": False,
+            "gold_alignment_source": None,
         }
 
     candidate_edits = _candidate_library_edits(row)
@@ -285,12 +328,26 @@ def attribute_row(row) -> Dict:
         for edit in alignment.edits
     ]
     gold_keys = {_edit_key(edit) for edit in alignment.edits}
+    observed_in_scope = [edit for edit in observed if edit.in_scope]
     false_edits = [
-        edit.to_dict() for edit in observed if _edit_key(edit) not in gold_keys
+        edit.to_dict()
+        for edit in observed_in_scope
+        if _edit_key(edit) not in gold_keys
     ]
-    supported = [item for item in gold_items if item["supported"]]
-    unsupported = [item for item in gold_items if not item["supported"]]
-    residual = [item for item in gold_items if not item["fixed"]]
+    actionable = [
+        item for item in gold_items
+        if item["in_scope"] and not item["alignment_review"]
+    ]
+    supported = [item for item in actionable if item["supported"]]
+    unsupported = [
+        item for item in gold_items
+        if item["in_scope"] and not item["supported"]
+    ]
+    alignment_review = [
+        item for item in gold_items if item["alignment_review"]
+    ]
+    out_of_scope = [item for item in gold_items if not item["in_scope"]]
+    residual = [item for item in actionable if not item["fixed"]]
     return {
         "id": row.get("id"),
         "gold_applicable": True,
@@ -300,13 +357,20 @@ def attribute_row(row) -> Dict:
         "observed_edits": [edit.to_dict() for edit in observed],
         "false_edits": false_edits,
         "gold_count": len(gold_items),
+        "actionable_count": len(actionable),
         "supported_count": len(supported),
         "unsupported_count": len(unsupported),
+        "capability_unsupported_count": sum(
+            1 for item in actionable if not item["supported"]
+        ),
+        "alignment_review_count": len(alignment_review),
+        "out_of_scope_count": len(out_of_scope),
         "recalled_count": sum(1 for item in supported if item["recalled"]),
-        "fixed_count": sum(1 for item in gold_items if item["fixed"]),
+        "fixed_count": sum(1 for item in actionable if item["fixed"]),
         "residual_count": len(residual),
         "false_edit_count": len(false_edits),
         "ambiguous": alignment.ambiguous,
+        "gold_alignment_source": "gold_edits" if alignment.manual else "lcs",
     }
 
 
@@ -314,47 +378,72 @@ def summarize(rows: Iterable[Dict]) -> Dict:
     attributions = [attribute_row(row) for row in rows]
     applicable = [item for item in attributions if item["gold_applicable"]]
     gold_edits = [edit for item in applicable for edit in item["gold_edits"]]
-    supported = [edit for edit in gold_edits if edit["supported"]]
-    unsupported = [edit for edit in gold_edits if not edit["supported"]]
+    actionable = [
+        edit for edit in gold_edits
+        if edit["in_scope"] and not edit["alignment_review"]
+    ]
+    supported = [edit for edit in actionable if edit["supported"]]
+    unsupported = [
+        edit for edit in gold_edits
+        if edit["in_scope"] and not edit["supported"]
+    ]
+    capability_unsupported = [
+        edit for edit in actionable if not edit["supported"]
+    ]
+    alignment_review = [
+        edit for edit in gold_edits if edit["alignment_review"]
+    ]
+    out_of_scope = [edit for edit in gold_edits if not edit["in_scope"]]
     stage_counts = Counter(edit["stage"] for edit in gold_edits)
     residual_stage_counts = Counter(
-        edit["stage"] for edit in gold_edits if not edit["fixed"]
+        edit["stage"] for edit in actionable if not edit["fixed"]
     )
     normalization_count = sum(
         len(item["normalization_edits"]) for item in attributions
     )
     recalled = sum(1 for edit in supported if edit["recalled"])
-    fixed = sum(1 for edit in gold_edits if edit["fixed"])
+    fixed = sum(1 for edit in actionable if edit["fixed"])
     residual = sum(item["residual_count"] for item in applicable)
     false_edits = sum(item["false_edit_count"] for item in applicable)
     lifecycle_counts = {
         stage: stage_counts.get(stage, 0) for stage in LIFECYCLE_STAGES
     }
-    if stage_counts.get("edit_capability_unsupported"):
-        lifecycle_counts["edit_capability_unsupported"] = stage_counts[
-            "edit_capability_unsupported"
-        ]
+    for stage in (OUT_OF_SCOPE_PUNCTUATION, ALIGNMENT_REVIEW,
+                  CAPABILITY_UNSUPPORTED):
+        lifecycle_counts[stage] = stage_counts.get(stage, 0)
     residual_lifecycle_counts = {
         stage: residual_stage_counts.get(stage, 0) for stage in LIFECYCLE_STAGES
     }
-    if residual_stage_counts.get("edit_capability_unsupported"):
-        residual_lifecycle_counts["edit_capability_unsupported"] = (
-            residual_stage_counts["edit_capability_unsupported"]
-        )
+    residual_lifecycle_counts[CAPABILITY_UNSUPPORTED] = (
+        residual_stage_counts.get(CAPABILITY_UNSUPPORTED, 0)
+    )
+    alignment_sources = Counter(
+        item.get("gold_alignment_source")
+        for item in applicable
+        if item.get("gold_alignment_source")
+    )
     return {
         "rows": len(attributions),
         "gold_applicable_rows": len(applicable),
         "gold_ambiguous_rows": sum(1 for item in applicable if item["ambiguous"]),
         "normalization_edit_count": normalization_count,
         "gold_edit_total": len(gold_edits),
+        "actionable_edit_total": len(actionable),
         "supported_edit_total": len(supported),
         "unsupported_edit_total": len(unsupported),
+        "capability_unsupported_edit_total": len(capability_unsupported),
+        "alignment_review_count": len(alignment_review),
+        "out_of_scope_edit_total": len(out_of_scope),
+        "out_of_scope_punctuation": stage_counts.get(
+            OUT_OF_SCOPE_PUNCTUATION, 0
+        ),
         "recalled_count": recalled,
         "recall_rate": recalled / len(supported) if supported else None,
         "fixed_count": fixed,
-        "fix_rate": fixed / len(gold_edits) if gold_edits else None,
+        "fix_rate": fixed / len(actionable) if actionable else None,
         "residual_count": residual,
         "false_edit_count": false_edits,
+        "gold_alignment_sources": dict(sorted(alignment_sources.items())),
         "stage_counts": lifecycle_counts,
         "residual_stage_counts": residual_lifecycle_counts,
         "rows_detail": attributions,
@@ -371,18 +460,32 @@ def print_edit_metrics(summary: Dict) -> None:
         )
     print(
         "编辑级金标修复: "
-        f"{summary['fixed_count']}/{summary['gold_edit_total']}；"
+        f"{summary['fixed_count']}/{summary['actionable_edit_total']}；"
         f"残差 {summary['residual_count']}；"
-        f"不支持形状 {summary['unsupported_edit_total']}；"
+        f"不支持形状 {summary['capability_unsupported_edit_total']}；"
         f"非金标编辑 {summary['false_edit_count']}"
     )
     if summary["normalization_edit_count"]:
         print(f"规范化单列编辑: {summary['normalization_edit_count']}")
+    if summary["out_of_scope_edit_total"]:
+        print(
+            "范围外标点编辑: "
+            f"{summary['out_of_scope_punctuation']}（不计入纠错残差）"
+        )
+    if summary["alignment_review_count"]:
+        print(
+            f"对齐待复核编辑: {summary['alignment_review_count']}"
+            "（不计入纠错残差）"
+        )
     if summary["gold_ambiguous_rows"]:
         print(f"LCS 对齐待复核样本: {summary['gold_ambiguous_rows']}")
     stages = summary["stage_counts"]
     if stages:
-        ordered = list(LIFECYCLE_STAGES) + ["edit_capability_unsupported"]
+        ordered = list(LIFECYCLE_STAGES) + [
+            ALIGNMENT_REVIEW,
+            CAPABILITY_UNSUPPORTED,
+            OUT_OF_SCOPE_PUNCTUATION,
+        ]
         parts = [f"{name}={stages[name]}" for name in ordered if stages.get(name)]
         if parts:
             print("编辑级生命周期: " + "；".join(parts))

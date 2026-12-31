@@ -8,10 +8,27 @@ sentence.  Ambiguous LCS paths are surfaced for human review.
 """
 
 from dataclasses import dataclass, replace
+import unicodedata
 from typing import Dict, List, Optional, Sequence, Tuple
 
 
 EDIT_TYPES = ("replace", "insert", "delete", "replace_length_change")
+
+
+def is_punctuation_text(text: str) -> bool:
+    """Whether every character is punctuation (Unicode category P*)."""
+    return bool(text) and all(
+        unicodedata.category(char).startswith("P") for char in text
+    )
+
+
+def is_punctuation_only_change(source_text: str, gold_text: str) -> bool:
+    """A punctuation insertion, deletion, or punctuation-to-punctuation edit."""
+    if not source_text and not gold_text:
+        return False
+    if source_text and gold_text:
+        return is_punctuation_text(source_text) and is_punctuation_text(gold_text)
+    return is_punctuation_text(source_text or gold_text)
 
 
 @dataclass(frozen=True)
@@ -29,6 +46,16 @@ class Edit:
     def supported(self) -> bool:
         """Whether the current candidate library can express this edit shape."""
         return self.type == "replace"
+
+    @property
+    def punctuation_only(self) -> bool:
+        """Whether this edit only inserts, deletes, or replaces punctuation."""
+        return is_punctuation_only_change(self.source_text, self.gold_text)
+
+    @property
+    def in_scope(self) -> bool:
+        """Whether this edit belongs to the correction-residual metric."""
+        return not self.punctuation_only
 
     def key(self) -> Tuple[int, int, str, str]:
         return (
@@ -59,14 +86,23 @@ class Alignment:
     edits: List[Edit]
     ambiguous: bool
     supported_ambiguous: bool = False
+    manual: bool = False
 
     @property
     def supported_edits(self) -> List[Edit]:
-        return [edit for edit in self.edits if edit.supported]
+        return [edit for edit in self.in_scope_edits if edit.supported]
 
     @property
     def unsupported_edits(self) -> List[Edit]:
-        return [edit for edit in self.edits if not edit.supported]
+        return [edit for edit in self.in_scope_edits if not edit.supported]
+
+    @property
+    def in_scope_edits(self) -> List[Edit]:
+        return [edit for edit in self.edits if edit.in_scope]
+
+    @property
+    def out_of_scope_edits(self) -> List[Edit]:
+        return [edit for edit in self.edits if not edit.in_scope]
 
     def to_dict(self) -> Dict:
         return {
@@ -74,9 +110,12 @@ class Alignment:
             "gold": self.gold,
             "ambiguous": self.ambiguous,
             "supported_ambiguous": self.supported_ambiguous,
+            "manual": self.manual,
             "edits": [edit.to_dict() for edit in self.edits],
             "supported_count": len(self.supported_edits),
             "unsupported_count": len(self.unsupported_edits),
+            "in_scope_count": len(self.in_scope_edits),
+            "out_of_scope_count": len(self.out_of_scope_edits),
         }
 
 
@@ -302,6 +341,122 @@ def apply_edit_dicts(
         cursor = end
     out.append(source[cursor:])
     return "".join(out)
+
+
+def alignment_from_gold_edits(
+    source: str,
+    gold: str,
+    edit_dicts: Sequence[Dict],
+) -> Alignment:
+    """Build a trusted alignment from human-reviewed source spans.
+
+    The input is deliberately small: each edit needs ``source_start``,
+    ``source_end`` and ``gold_text``.  ``source_text`` is optional but, when
+    present, must match the source span.  Derived gold offsets and edit types
+    are recomputed, so stale LCS metadata cannot leak into the gold standard.
+    """
+    if not isinstance(source, str) or not isinstance(gold, str):
+        raise ValueError("gold_edits source and corrected must be strings")
+    if not isinstance(edit_dicts, (list, tuple)):
+        raise ValueError("gold_edits must be a list")
+
+    normalized = []
+    for index, edit in enumerate(edit_dicts):
+        if not isinstance(edit, dict):
+            raise ValueError(f"gold_edits[{index}] must be an object")
+        missing = [
+            key for key in ("source_start", "source_end", "gold_text")
+            if key not in edit
+        ]
+        if missing:
+            raise ValueError(
+                f"gold_edits[{index}] missing {', '.join(missing)}"
+            )
+        start, end = edit["source_start"], edit["source_end"]
+        if (
+            isinstance(start, bool)
+            or isinstance(end, bool)
+            or not isinstance(start, int)
+            or not isinstance(end, int)
+        ):
+            raise ValueError(f"gold_edits[{index}] offsets must be integers")
+        if start < 0 or end < start or end > len(source):
+            raise ValueError(f"gold_edits[{index}] span out of bounds: {edit}")
+        gold_text = edit["gold_text"]
+        if not isinstance(gold_text, str):
+            raise ValueError(f"gold_edits[{index}] gold_text must be a string")
+        source_text = edit.get("source_text", source[start:end])
+        if not isinstance(source_text, str):
+            raise ValueError(f"gold_edits[{index}] source_text must be a string")
+        if source[start:end] != source_text:
+            raise ValueError(
+                f"gold_edits[{index}] stale source span: {edit}"
+            )
+        if source_text == gold_text:
+            raise ValueError(f"gold_edits[{index}] is a no-op edit: {edit}")
+        normalized.append(
+            {
+                "source_start": start,
+                "source_end": end,
+                "source_text": source_text,
+                "gold_text": gold_text,
+                "_index": index,
+            }
+        )
+
+    normalized.sort(
+        key=lambda edit: (
+            edit["source_start"],
+            edit["source_end"],
+            edit["_index"],
+        )
+    )
+    cursor = 0
+    for edit in normalized:
+        if edit["source_start"] < cursor:
+            raise ValueError(f"gold_edits overlap: {normalized}")
+        cursor = edit["source_end"]
+
+    try:
+        rebuilt = apply_edit_dicts(source, normalized)
+    except ValueError as exc:
+        raise ValueError(f"gold_edits cannot be applied: {exc}") from exc
+    if rebuilt != gold:
+        raise ValueError(
+            "gold_edits do not transform asr_raw into corrected: "
+            f"{rebuilt!r} != {gold!r}"
+        )
+
+    edits: List[Edit] = []
+    source_cursor = 0
+    gold_cursor = 0
+    for edit in normalized:
+        start, end = edit["source_start"], edit["source_end"]
+        source_text = edit["source_text"]
+        gold_text = edit["gold_text"]
+        unchanged = source[source_cursor:start]
+        if gold[gold_cursor:gold_cursor + len(unchanged)] != unchanged:
+            raise ValueError(
+                f"gold_edits leave an inconsistent unchanged span: {edit}"
+            )
+        gold_start = gold_cursor + len(unchanged)
+        gold_end = gold_start + len(gold_text)
+        edits.append(
+            Edit(
+                source_start=start,
+                source_end=end,
+                source_text=source_text,
+                gold_start=gold_start,
+                gold_end=gold_end,
+                gold_text=gold_text,
+                type=_edit_type(len(source_text), len(gold_text)),
+            )
+        )
+        source_cursor = end
+        gold_cursor = gold_end
+    if gold[gold_cursor:] != source[source_cursor:]:
+        raise ValueError("gold_edits leave an inconsistent source suffix")
+    return Alignment(source, gold, edits, False, manual=True)
 
 
 def edit_dicts_between(source: str, target: str) -> List[Dict]:

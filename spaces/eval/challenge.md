@@ -31,6 +31,11 @@
 - `source_type`：缺省为 `real_asr`；合成数据必须显式写
   `synthetic_tts_stt`，不能伪装成真实 ASR。
 - A 档必须有唯一 `corrected` 金标；
+- 可选 `gold_edits` 用于人工锁定编辑边界。每项写
+  `source_start` / `source_end` / `gold_text`，建议同时写 `source_text`；
+  所有编辑应用到 `asr_raw` 后必须恰好等于 `corrected`。有该字段时优先于
+  LCS，字段非法或无法重建金标会整批拒绝。标点编辑和 LCS 歧义编辑分别单列，
+  不计入纠错残差；
 - B 档必须有 `ambiguity_note`，不参与强制金标编辑归因，但仍检查错误自动修改；
 - 多编辑或重复字样本必须人工复核 LCS 对齐，不能把自动对齐直接当作语言学事实；
 - `source_text`、`first_round_trace` 和 `before_after_note` 用于记录规范化、候选偏移和真实失败背景。

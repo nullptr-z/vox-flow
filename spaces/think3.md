@@ -1,0 +1,40 @@
+{"id":"T001","text":"我们计划在下周一发布新版本，在此之前需要完成所有测试，然后安排灰度发布和回滚预案。","group":"few_error_fixed"}
+{"id":"T002","text":"这个问题的根本原因在于配置错误，而不是代码逻辑，所以修复方案只需要调整环境变量。","group":"few_error_fixed"}
+{"id":"T003","text":"他昨天在会上提出的方案，今天需要重新评估，因为成本超出了预算，而且排期也来不及。","group":"few_error_fixed"}
+{"id":"T004","text":"请把这份报告发给张三和李四，让他们确认后再提交，同时抄送一份给项目经理。","group":"few_error_fixed"}
+{"id":"T005","text":"我们需要在周三之前完成开发，周四进行测试，周五上线，周末安排值班监控。","group":"few_error_fixed"}
+{"id":"T006","text":"装备搭配和附魔，无限服练级过程中必选锻造专业，12到25级可以获取全套保护者装备。","group":"multi_error_long"}
+{"id":"T007","text":"该配方为无限服新增，通过后勤管理处军需官用板条箱换取青睐币换取。","group":"multi_error_long"}
+{"id":"T008","text":"所需材料均可以在拍卖行直接购买，30到50级首选同样方式制造的守望者套装。","group":"multi_error_long"}
+{"id":"T009","text":"自己开始可以提升后勤部声望，以解锁更高等级图纸，不会冲声望的兄弟可以等我后续更新声望专题视频。","group":"multi_error_long"}
+{"id":"T010","text":"除锻造制造的保护者、守望者套装外，也可以在拍卖行购买防御者词条的绿色装备、武器和盾牌。","group":"multi_error_long"}
+{"id":"T011","text":"另外，推荐优先使用剃刀沼泽血色修道院副本产出的法伤武器。","group":"multi_error_long"}
+{"id":"T012","text":"在鹰眼的一声，史蒂夫进入城堡之后，算上山姆在场的9个人：山姆、女黑豹、白幻视、石头人、霹雳火、冬兵、幽灵、美国队长、红色卫兵。","group":"multi_error_long"}
+{"id":"T013","text":"他妈的有一半人都是人家新复联的呀，就算你不说也是人家巴基说了算啊。","group":"multi_error_long"}
+{"id":"T014","text":"我不问弱水三千，几人能为我愿轮回百转之秋，陪你续前缘窗前。","group":"multi_error_long"}
+{"id":"T015","text":"我还美其名曰去救搭档，可问题是，这段从二代猎鹰里探草丛开始就是槽点满满。","group":"multi_error_long"}
+{"id":"T016","text":"首先啊两个电影都是有无人机的，这里没有使用，感觉就是导演把这个设定给忘了。","group":"multi_error_long"}
+{"id":"T017","text":"其次，你把指挥权交给了巴基也是搞笑。","group":"multi_error_long"}
+{"id":"T018","text":"感觉山姆这个主动送人头就是不想打毁灭博士了，或者是知道冲进去变成手办还能活。","group":"multi_error_long"}
+{"id":"T019","text":"我问弱水山前。","group":"proper_hotword_ambiguous"}
+{"id":"T020","text":"我们需要先击败先驱浙。","group":"proper_hotword_ambiguous"}
+{"id":"T021","text":"今天天气很好，我们一起去公园散步，然后去超市买点水果和蔬菜。","group":"clean_long"}
+{"id":"T022","text":"这次版本更新主要调整了副本掉率、职业平衡和装备属性，同时修复了若干已知问题。","group":"clean_long"}
+{"id":"T023","text":"会议纪要已发送给所有参会人员，请大家在周五之前确认，如有异议请回复邮件说明。","group":"clean_long"}
+{"id":"T024","text":"这个方案在座一下讨论。","group":"few_error_fixed"}
+{"id":"T025","text":"我们因该在明天之前完成这个项目。","group":"few_error_fixed"}
+{"id":"T026","text":"请问这个接口返回的 JSON 格式是否符合规范？","group":"few_error_fixed"}
+{"id":"T027","text":"请检查 Docker 容器的日志，确认 Nginx 反向代理配置是否正确。","group":"few_error_fixed"}
+{"id":"T028","text":"我们用 Kafka 做消息队列，用 Redis 做缓存，部署在 Kubernetes 集群上。","group":"few_error_fixed"}
+{"id":"T029","text":"这个功能需要从新设计，因为用户体验不好，而且性能也达不到要求。","group":"multi_error_long"}
+{"id":"T030","text":"这个问题以经解决了，但是还需要观察一段时间，确认不会复发。","group":"multi_error_long"}
+{"id":"T031","text":"他正再整理会议纪要，整理完后会发给大家，请耐心等待。","group":"multi_error_long"}
+{"id":"T032","text":"请在确认无误后签字，然后扫描发给我，我需要在周五之前提交。","group":"multi_error_long"}
+{"id":"T033","text":"请在明天之前把报告发给我，我需要在会上用，最好带上数据附件。","group":"few_error_fixed"}
+{"id":"T034","text":"这个接口的性能需要优化，否则会影响用户体验，尤其是高并发场景。","group":"few_error_fixed"}
+{"id":"T035","text":"我们需要更多的测试用例，才能保证质量，尤其是边界条件和异常路径。","group":"few_error_fixed"}
+{"id":"T036","text":"他昨天说的那个方案，我觉得可行性很高，但是需要先做一个小规模验证。","group":"few_error_fixed"}
+{"id":"T037","text":"这个问题的解决方案已经在讨论中，预计下周会有结论。","group":"few_error_fixed"}
+{"id":"T038","text":"请确认一下这个方案的实施细节，包括时间节点、资源分配和风险预案。","group":"few_error_fixed"}
+{"id":"T039","text":"这个问题的影响范围很大，需要尽快处理，否则会影响到其他模块。","group":"few_error_fixed"}
+{"id":"T040","text":"我们需要重新制定计划，因为需求变更了，而且资源也调整了。","group":"few_error_fixed"}

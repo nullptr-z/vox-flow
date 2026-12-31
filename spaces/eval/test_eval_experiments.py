@@ -9,13 +9,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from edit_alignment import align_texts, apply_edit_dicts  # noqa: E402
-from edit_metrics import (  # noqa: E402
+from edit_alignment import (
+    align_texts,
+    alignment_from_gold_edits,
+    apply_edit_dicts,
+)  # noqa: E402
+from edit_metrics import (
+    ALIGNMENT_REVIEW,
+    CAPABILITY_UNSUPPORTED,
     LIFECYCLE_STAGES,
+    OUT_OF_SCOPE_PUNCTUATION,
     attribute_row,
     gold_alignment,
     summarize,
-)
+)  # noqa: E402
 from eval_experiments import (  # noqa: E402
     CHALLENGE_GROUPS,
     ExperimentError,
@@ -154,6 +161,83 @@ class AlignmentTests(unittest.TestCase):
         self.assertTrue(alignment.ambiguous)
         self.assertTrue(all(e.alignment_ambiguous for e in alignment.edits))
 
+    def test_manual_gold_edits_override_lcs_and_rebuild_gold(self):
+        source = "猿踏克"
+        gold = "幻视、美国"
+        manual = [
+            {"source_start": 1, "source_end": 3,
+             "source_text": "踏克", "gold_text": "美国"},
+            {"source_start": 0, "source_end": 1,
+             "source_text": "猿", "gold_text": "幻视"},
+            {"source_start": 1, "source_end": 1, "gold_text": "、"},
+        ]
+        alignment = alignment_from_gold_edits(source, gold, manual)
+        self.assertTrue(alignment.manual)
+        self.assertFalse(alignment.ambiguous)
+        self.assertEqual(
+            [
+                (e.source_start, e.source_end, e.source_text,
+                 e.gold_start, e.gold_end, e.gold_text, e.type)
+                for e in alignment.edits
+            ],
+            [
+                (0, 1, "猿", 0, 2, "幻视", "replace_length_change"),
+                (1, 1, "", 2, 3, "、", "insert"),
+                (1, 3, "踏克", 3, 5, "美国", "replace"),
+            ],
+        )
+        self.assertEqual(
+            apply_edit_dicts(source, [e.to_dict() for e in alignment.edits]),
+            gold,
+        )
+
+        row = base_row(
+            asr_raw=source,
+            corrected=gold,
+            output=source,
+            gold_edits=manual,
+            trace={"source_text": source, "groups": [], "decisions": [],
+                   "recall_drops": [], "lifecycle": []},
+        )
+        from_gold = gold_alignment(row)
+        self.assertTrue(from_gold.manual)
+        self.assertEqual(
+            [(e.source_text, e.gold_text) for e in from_gold.edits],
+            [("猿", "幻视"), ("", "、"), ("踏克", "美国")],
+        )
+
+    def test_manual_gold_edits_reject_stale_or_non_rebuilding_spans(self):
+        with self.assertRaises(ValueError):
+            alignment_from_gold_edits(
+                "abc", "axc",
+                [{"source_start": 0, "source_end": 1,
+                  "source_text": "a", "gold_text": "x"}],
+            )
+        with self.assertRaises(ValueError):
+            alignment_from_gold_edits(
+                "abc", "axc",
+                [{"source_start": 0, "source_end": 1,
+                  "source_text": "b", "gold_text": "x"}],
+            )
+        with self.assertRaises(ValueError):
+            alignment_from_gold_edits(
+                "abc", "axc",
+                [{"source_start": 0, "source_end": 2,
+                  "source_text": "ab", "gold_text": "x"}],
+            )
+        with self.assertRaises(ValueError):
+            alignment_from_gold_edits(
+                "abc", "abc",
+                [{"source_start": 0, "source_end": 1,
+                  "source_text": "a", "gold_text": "a"}],
+            )
+
+        inferred = alignment_from_gold_edits(
+            "abc", "axc",
+            [{"source_start": 1, "source_end": 2, "gold_text": "x"}],
+        )
+        self.assertEqual(inferred.edits[0].source_text, "b")
+
 
 class EditAttributionTests(unittest.TestCase):
     def test_lifecycle_distinguishes_top_k_from_candidate_scoring(self):
@@ -207,6 +291,105 @@ class EditAttributionTests(unittest.TestCase):
         self.assertEqual(attribution["supported_count"], 2)
         self.assertEqual(attribution["recalled_count"], 2)
         self.assertEqual(attribution["residual_count"], 2)
+
+    def test_punctuation_edits_are_listed_outside_correction_residual(self):
+        inserted = base_row(
+            asr_raw="你好世界",
+            corrected="你好，世界。",
+            output="你好世界",
+            gold_edits=[
+                {"source_start": 2, "source_end": 2,
+                 "source_text": "", "gold_text": "，"},
+                {"source_start": 4, "source_end": 4,
+                 "source_text": "", "gold_text": "。"},
+            ],
+            trace={"source_text": "你好世界", "groups": [], "decisions": [],
+                   "recall_drops": [], "lifecycle": []},
+        )
+        replaced = base_row(
+            asr_raw="甲，乙",
+            corrected="甲。乙",
+            output="甲，乙",
+            gold_edits=[
+                {"source_start": 1, "source_end": 2,
+                 "source_text": "，", "gold_text": "。"},
+            ],
+            trace={"source_text": "甲，乙", "groups": [], "decisions": [],
+                   "recall_drops": [], "lifecycle": []},
+        )
+        for row in (inserted, replaced):
+            attribution = attribute_row(row)
+            self.assertTrue(
+                all(not item["in_scope"] for item in attribution["gold_edits"])
+            )
+            self.assertTrue(
+                all(
+                    item["stage"] == OUT_OF_SCOPE_PUNCTUATION
+                    for item in attribution["gold_edits"]
+                )
+            )
+            self.assertEqual(attribution["residual_count"], 0)
+            edits, unsupported, ambiguous = _supported_gold_edits(row)
+            self.assertEqual(edits, [])
+            self.assertEqual(unsupported, 0)
+            self.assertFalse(ambiguous)
+
+        summary = summarize([inserted, replaced])
+        self.assertEqual(summary["gold_edit_total"], 3)
+        self.assertEqual(summary["actionable_edit_total"], 0)
+        self.assertEqual(summary["out_of_scope_punctuation"], 3)
+        self.assertEqual(summary["unsupported_edit_total"], 0)
+        self.assertEqual(summary["residual_count"], 0)
+        self.assertEqual(summary["stage_counts"][OUT_OF_SCOPE_PUNCTUATION], 3)
+        self.assertNotIn(
+            OUT_OF_SCOPE_PUNCTUATION, summary["residual_stage_counts"]
+        )
+
+    def test_unsupported_splits_alignment_review_from_real_capability_gap(self):
+        ambiguous = base_row(
+            asr_raw="ab",
+            corrected="ba",
+            output="ab",
+            trace={"source_text": "ab", "groups": [], "decisions": [],
+                   "recall_drops": [], "lifecycle": []},
+        )
+        ambiguous_attr = attribute_row(ambiguous)
+        self.assertTrue(ambiguous_attr["gold_edits"])
+        self.assertTrue(
+            all(
+                item["stage"] == ALIGNMENT_REVIEW
+                for item in ambiguous_attr["gold_edits"]
+            )
+        )
+        self.assertEqual(ambiguous_attr["alignment_review_count"], 2)
+        self.assertEqual(ambiguous_attr["capability_unsupported_count"], 0)
+        self.assertEqual(ambiguous_attr["residual_count"], 0)
+
+        capability = base_row(
+            asr_raw="甲乙",
+            corrected="甲丙丁",
+            output="甲乙",
+            trace={"source_text": "甲乙", "groups": [], "decisions": [],
+                   "recall_drops": [], "lifecycle": []},
+        )
+        capability_attr = attribute_row(capability)
+        self.assertEqual(
+            [item["stage"] for item in capability_attr["gold_edits"]],
+            [CAPABILITY_UNSUPPORTED],
+        )
+        self.assertEqual(capability_attr["capability_unsupported_count"], 1)
+        self.assertEqual(capability_attr["residual_count"], 1)
+
+        summary = summarize([ambiguous, capability])
+        self.assertEqual(summary["alignment_review_count"], 2)
+        self.assertEqual(summary["capability_unsupported_edit_total"], 1)
+        self.assertEqual(summary["residual_count"], 1)
+        self.assertEqual(
+            summary["stage_counts"][ALIGNMENT_REVIEW], 2
+        )
+        self.assertNotIn(
+            ALIGNMENT_REVIEW, summary["residual_stage_counts"]
+        )
 
 
 class AnchorAndResidualTests(unittest.TestCase):
@@ -598,6 +781,60 @@ class ChallengeTests(unittest.TestCase):
 
             synthetic["source_type"] = "unknown"
             path.write_text(json.dumps(synthetic) + "\n", encoding="utf-8")
+            with self.assertRaises(ExperimentError):
+                load_challenge(path)
+
+    def test_manual_gold_edits_are_validated_on_load(self):
+        row = {
+            "id": "real-gold",
+            "asr_raw": "猿踏克",
+            "corrected": "幻视、美国",
+            "expected": "A",
+            "review_status": "reviewed",
+            "reviewed_by": "tester",
+            "reviewed_at": "2026-12-30",
+            "challenge_group": "multi_error_long",
+            "gold_edits": [
+                {"source_start": 0, "source_end": 1,
+                 "source_text": "猿", "gold_text": "幻视"},
+                {"source_start": 1, "source_end": 1,
+                 "source_text": "", "gold_text": "、"},
+                {"source_start": 1, "source_end": 3,
+                 "source_text": "踏克", "gold_text": "美国"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "challenge.jsonl"
+            path.write_text(
+                json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            self.assertEqual(len(load_challenge(path)), 1)
+
+            bad = dict(
+                row,
+                gold_edits=[
+                    {"source_start": 0, "source_end": 1,
+                     "source_text": "猿", "gold_text": "猫"},
+                ],
+            )
+            path.write_text(
+                json.dumps(bad, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            with self.assertRaises(ExperimentError):
+                load_challenge(path)
+
+            mismatch = dict(row, source_text="猿踏克！")
+            path.write_text(
+                json.dumps(mismatch, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ExperimentError):
+                load_challenge(path)
+
+            non_a = dict(row, expected="B", ambiguity_note="两种都可能")
+            path.write_text(
+                json.dumps(non_a, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
             with self.assertRaises(ExperimentError):
                 load_challenge(path)
 
