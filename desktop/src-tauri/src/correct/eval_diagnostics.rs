@@ -3,6 +3,8 @@
 //! Production correction stays in the parent module.  Nothing here runs unless
 //! the eval CLI explicitly requests diagnostics.
 
+use super::candidate::push_candidate;
+use super::selection::conservative_utility;
 use super::*;
 
 impl Glossary {
