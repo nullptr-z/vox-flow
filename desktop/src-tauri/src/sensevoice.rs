@@ -323,7 +323,7 @@ fn parse_float_vec(s: &str, name: &str) -> Result<Vec<f32>, String> {
     Ok(out)
 }
 
-fn read_tokens(path: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn read_tokens(path: &Path) -> Result<Vec<String>, String> {
     use std::io::BufRead;
     let file =
         std::fs::File::open(path).map_err(|e| format!("打开 {} 失败: {e}", path.display()))?;
@@ -359,7 +359,7 @@ fn mel_scale(freq: f32) -> f32 {
     1127.0 * (1.0 + freq / 700.0).ln()
 }
 
-fn build_hamming_window() -> Vec<f32> {
+pub(crate) fn build_hamming_window() -> Vec<f32> {
     let n = (TARGET_RATE as f32 * FRAME_LENGTH_MS / 1000.0).round() as usize;
     (0..n)
         .map(|i| {
@@ -370,7 +370,7 @@ fn build_hamming_window() -> Vec<f32> {
 }
 
 /// Kaldi/knf MelBanks: 80 triangular filters from 20Hz to 8000Hz over 256 FFT bins.
-fn build_mel_bank() -> Vec<Vec<(usize, f32)>> {
+pub(crate) fn build_mel_bank() -> Vec<Vec<(usize, f32)>> {
     let window_length_padded = 512usize;
     let num_fft_bins = window_length_padded / 2;
     let fft_bin_width = TARGET_RATE as f32 / window_length_padded as f32;
@@ -403,7 +403,11 @@ fn build_mel_bank() -> Vec<Vec<(usize, f32)>> {
 /// Matches kaldi-native-fbank FbankComputer with SenseVoice's options:
 /// 25ms Hamming window, 10ms shift, snip_edges, DC removal, pre-emphasis 0.97,
 /// power spectrum, Kaldi mel bank, natural log clamped at FLT_EPSILON.
-fn compute_fbank(samples: &[f32], window: &[f32], mel_bank: &[Vec<(usize, f32)>]) -> Vec<f32> {
+pub(crate) fn compute_fbank(
+    samples: &[f32],
+    window: &[f32],
+    mel_bank: &[Vec<(usize, f32)>],
+) -> Vec<f32> {
     let frame_length = window.len();
     let frame_shift = (TARGET_RATE as f32 * FRAME_SHIFT_MS / 1000.0).round() as usize;
     if frame_length == 0 || samples.len() < frame_length {
@@ -466,7 +470,7 @@ fn compute_fbank(samples: &[f32], window: &[f32], mel_bank: &[Vec<(usize, f32)>]
 
 /// LFR (stack `window_size` fbank frames with `window_shift` stride, repeating
 /// edge frames) followed by per-dimension CMVN.
-fn apply_lfr_cmvn(
+pub(crate) fn apply_lfr_cmvn(
     fbank: &[f32],
     window_size: usize,
     window_shift: usize,
@@ -515,9 +519,18 @@ fn apply_lfr_cmvn(
 
 /// Split long audio into chunks of at most `MAX_CHUNK_SECS`, cutting at the
 /// quietest 20ms window near the boundary to avoid splitting mid-syllable.
-fn chunk_ranges(samples: &[f32], sample_rate: u32) -> Vec<(usize, usize)> {
+pub(crate) fn chunk_ranges(samples: &[f32], sample_rate: u32) -> Vec<(usize, usize)> {
+    chunk_ranges_with_limit(samples, sample_rate, MAX_CHUNK_SECS)
+}
+
+/// Same as [`chunk_ranges`], with a caller-provided maximum chunk duration.
+pub(crate) fn chunk_ranges_with_limit(
+    samples: &[f32],
+    sample_rate: u32,
+    max_secs: f32,
+) -> Vec<(usize, usize)> {
     let rate_f = sample_rate as f32;
-    let max_len = (MAX_CHUNK_SECS * rate_f) as usize;
+    let max_len = (max_secs * rate_f) as usize;
     if samples.len() <= max_len {
         return vec![(0, samples.len())];
     }
@@ -586,7 +599,7 @@ fn is_fullwidth_punct(ch: char) -> bool {
 
 /// Normalize SentencePiece spacing: collapse whitespace, drop spaces between
 /// CJK characters / next to full-width punctuation, trim ends.
-fn clean_text(raw: &str) -> String {
+pub(crate) fn clean_text(raw: &str) -> String {
     let chars: Vec<char> = raw.chars().collect();
     let mut out = String::with_capacity(raw.len());
     let mut i = 0usize;

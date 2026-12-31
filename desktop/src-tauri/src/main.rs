@@ -10,14 +10,19 @@ mod correct;
 mod diag;
 mod eval_cli;
 mod hotwords;
+mod itn;
 mod loudness;
 mod mobile;
 mod model_cmds;
 mod models;
 mod onnx;
+mod paraformer;
 mod piper;
 mod piper_store;
 mod player;
+mod punctuation;
+mod qwen3_asr;
+mod qwen3_asr_store;
 mod qwen3tts;
 mod recent;
 mod recorder;
@@ -26,6 +31,7 @@ mod sensevoice;
 mod settings;
 mod state;
 mod stt;
+mod text_input;
 mod tts;
 mod ui_cmds;
 mod zh_lm;
@@ -39,6 +45,7 @@ use tauri_plugin_global_shortcut::ShortcutState;
 use audio_cmds::*;
 use model_cmds::*;
 use state::AppState;
+use text_input::*;
 use ui_cmds::*;
 
 fn main() {
@@ -204,6 +211,8 @@ fn main() {
             stop_continuous,
             transcribe,
             copy_to_clipboard,
+            prepare_text_input,
+            type_text_at_cursor,
             synthesize,
             play_audio,
             stop_audio,

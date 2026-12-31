@@ -15,8 +15,10 @@
 - **悬浮窗**：桌面置顶状态条，实时显示 `录音中 / 转写中 / 播放中`（空闲时不显示文字；朗读时加宽并滚动显示正在朗读的文字），点击状态条开始 / 停止录音，拖动可移动，点击右侧箭头打开主窗口
 - **输出到麦克风设备**：转写完成自动合成语音并输出到所选输出设备（如虚拟麦克风 BlackHole / VB-Cable），可用于通话中变声输出；可随时关闭
 - **录音转写**：可在「设置 → 模型与语音 → 转写引擎」选择引擎：
-  - **Whisper**（默认）：whisper.cpp，默认 medium（q5_0 量化，约 514MB），也可在「模型文件」下载并切换可选的 Large v3 Turbo（约 547MB）
+  - **Whisper**（默认）：whisper.cpp，默认 medium（q5_0 量化，约 514MB）
   - **SenseVoice**（中文专用）：SenseVoice-Small ONNX（int8，约 228MB，纯 CPU 推理，中英粤日韩，中文识别更准、速度更快）；同样复用简体转换、中文纠错与热词纠错
+  - **Paraformer-zh**（中文专用）：Paraformer ONNX（int8，约 217MB，纯 CPU 推理，支持普通话与多种方言，识别速度快）；下载时自动附带中文标点恢复模型（约 72MB），转写后自动补逗号、句号、问号，并把清晰的数字表达转成阿拉伯数字（如「十二到二十五级」→「12到25级」）；复用简体转换、中文纠错与热词纠错
+  - **Qwen3-ASR**（多语言）：Qwen3-ASR 0.6B ONNX（int8，约 838MB，纯 CPU 推理，支持多语言、中文方言与中英混合）；原生输出标点，自定义热词会作为识别提示，中文数字沿用保守的规范化规则；复用简体转换、中文纠错与热词纠错
   - 中文强制简体、中英混合保留英文
 - **导入音频**：点击右上角上传图标或直接把音频文件拖进窗口（wav/mp3/m4a/aiff/flac/ogg…）
 - **可编辑文本**：转写结果可手动修改后再朗读
@@ -53,6 +55,10 @@ desktop/
     ├── src/capture.rs     # 系统输出收录（macOS 14.2+ CoreAudio Process Tap / Windows WASAPI loopback）
     ├── src/corpus.rs      # 克隆语料 WAV 列表/保存/删除
     ├── src/stt.rs         # symphonia 解码 + whisper-rs 转写 + 简繁转换
+    ├── src/sensevoice.rs    # SenseVoice-Small ONNX 推理
+    ├── src/paraformer.rs    # Paraformer-zh ONNX 推理与自动标点、数字规范化
+    ├── src/qwen3_asr.rs     # Qwen3-ASR 推理（sherpa-onnx Rust API）
+    ├── src/qwen3_asr_store.rs # Qwen3-ASR 模型包下载、校验与解压
     ├── src/recorder.rs    # cpal 麦克风录音
     ├── src/continuous.rs  # 持续监听 + 能量 VAD 分句
     ├── src/player.rs      # cpal 播放（可路由到虚拟麦克风输出设备）
@@ -113,8 +119,11 @@ npm run dev        # 或 npx tauri dev
 
 ## 模型与许可
 
-- whisper.cpp：MIT；Whisper 模型权重：MIT；`ggml-medium-q5_0` / `ggml-large-v3-turbo-q5_0` 来自 `ggerganov/whisper.cpp`
+- whisper.cpp：MIT；Whisper 模型权重：MIT；`ggml-medium-q5_0` 来自 `ggerganov/whisper.cpp`
 - SenseVoice-Small：模型权重遵循 FunASR 模型开源许可协议（SenseVoiceSmall 允许商用，需保留模型名称并注明来源与作者）；ONNX int8 导出（`model.int8.onnx` + `tokens.txt`）来自 `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17`；推理参考 sherpa-onnx 实现
+- Paraformer-zh：模型权重来自 ModelScope `iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8358-tensorflow1`；ONNX int8 导出（`model.int8.onnx` + `tokens.txt`）来自 `csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09`；推理参考 sherpa-onnx 实现
+- Paraformer-zh 自动标点：CT-Transformer 中文/英文标点模型（int8，`model.int8.onnx` 内嵌词表）来自 `ranger810/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8`，随 Paraformer-zh 一起下载；数字规范化在本地按保守规则执行，避免改动「一些、一起、十分满意、个人认为」等固定表达
+- Qwen3-ASR：模型权重 Apache-2.0；官方 ONNX int8 模型包 `sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25` 来自 `k2-fsa/sherpa-onnx` 的 `asr-models` 发布，推理使用 `sherpa-onnx` Rust API（Apache-2.0）
 - Qwen3-TTS：模型权重 Apache-2.0（`Serveurperso/Qwen3-TTS-GGUF`：`qwen-talker-1.7b-base-Q4_K_M.gguf` + `qwen-tokenizer-12hz-Q8_0.gguf`）；推理库 `ServeurpersoCom/qwentts.cpp` 与 `ggml` fork 为 MIT（固定 commit `f7e9ad5` / `9b044a1d`，见 `desktop/src-tauri/third_party/qwentts`）
 - ZipVoice：Apache-2.0；ONNX 导出（int8，`encoder.int8.onnx` + `decoder.int8.onnx`）来自 `k2-fsa/sherpa-onnx` 的 `sherpa-onnx-zipvoice-distill-int8-zh-en-emilia` 发布包
 - Vocos 声码器 `vocos_24khz.onnx`（MIT）与英文词典 `lexicon-en-us.txt` 来自 `k2-fsa/sherpa-onnx`

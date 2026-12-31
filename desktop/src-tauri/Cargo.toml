@@ -39,6 +39,7 @@ getrandom = "0.3"
 tokio = { version = "1", features = ["rt", "net", "sync", "macros", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+sherpa-onnx = "2.0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
@@ -48,6 +49,8 @@ objc2-foundation = "0.3"
 objc2-core-audio = { version = "0.3", features = ["objc2-foundation"] }
 objc2-core-audio-types = "0.3"
 objc2-core-foundation = "0.3"
+core-graphics = "0.25"
+core-foundation = "0.10"
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -58,8 +61,12 @@ libc = "0.2"
 # back to CPU automatically when no Vulkan device is available.
 whisper-rs = { version = "0.16", features = ["openmp", "vulkan"] }
 wasapi = "0.28"
+windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
-# Local patch: expose whisper_full_params::carry_initial_prompt so the initial
+# Local patches: expose whisper_full_params::carry_initial_prompt so the initial
 # prompt (hotwords) is kept for every decode window, not just the first 30s.
+# sherpa-onnx-sys: use the app's single ONNX Runtime instead of linking a second
+# bundled copy (duplicate symbols on Windows and interposition on macOS/Linux).
 [patch.crates-io]
 whisper-rs = { path = "vendor/whisper-rs" }
+sherpa-onnx-sys = { path = "vendor/sherpa-onnx-sys" }

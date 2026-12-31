@@ -24,6 +24,7 @@ const state = {
     mode: "hold",
     listen_output: false,
     auto_copy: true,
+    auto_type: false,
     auto_play: false,
     auto_send: false,
     output_device: "",
@@ -160,6 +161,7 @@ function renderSettings() {
   });
   $("language").value = s.language === "en" ? "en" : "zh";
   $("autoCopy").checked = s.auto_copy;
+  if ($("autoType")) $("autoType").checked = s.auto_type;
   if ($("zhCorrect")) $("zhCorrect").checked = s.zh_correct !== false;
   if ($("zhLmCorrect")) $("zhLmCorrect").checked = s.zh_lm_correct !== false;
   if ($("recentHotwords")) $("recentHotwords").checked = s.recent_hotwords === true;

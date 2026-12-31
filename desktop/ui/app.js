@@ -343,6 +343,15 @@ async function handleTranscription(res, opts = {}) {
       steps.push("复制失败");
     }
   }
+  if (state.settings.auto_type) {
+    try {
+      await invoke("type_text_at_cursor", { text });
+      steps.push("已写入光标");
+    } catch (e) {
+      console.error("写入光标失败", e);
+      steps.push("写入光标失败");
+    }
+  }
   // 自动发送 sends to the configured send device; otherwise 自动播放 plays
   // through the normal output device. 自动发送 takes precedence when both are on.
   const autoSend = state.settings.auto_send;
@@ -1263,6 +1272,19 @@ async function init() {
   $("autoCopy").addEventListener("change", (e) =>
     patchSettings({ auto_copy: e.target.checked })
   );
+  if ($("autoType")) {
+    $("autoType").addEventListener("change", async (e) => {
+      const enabled = e.target.checked;
+      const ok = await patchSettings({ auto_type: enabled });
+      if (!ok || !enabled) return;
+      try {
+        await invoke("prepare_text_input");
+        setStatus("已开启写入光标：转写完成后会自动输入到当前光标位置", "ok");
+      } catch (err) {
+        setStatus(String(err), "error");
+      }
+    });
+  }
   if ($("zhCorrect")) {
     $("zhCorrect").addEventListener("change", (e) =>
       patchSettings({ zh_correct: e.target.checked })

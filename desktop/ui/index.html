@@ -104,7 +104,7 @@
         </div>
         <div id="reviewBar" class="review-bar" hidden>
           <button id="reviewOpen" class="review-open" type="button">待确认</button>
-          <span>原文已保留；点选候选后再替换。自动复制、发送和播放使用当前原文。</span>
+          <span>原文已保留；点选候选后再替换。自动复制、写入光标、发送和播放使用当前原文。</span>
         </div>
       </section>
 
@@ -114,6 +114,11 @@
             <input type="checkbox" id="autoCopy" />
             <span class="slider"></span>
             <span class="switch-label">自动复制</span>
+          </label>
+          <label class="switch" title="转写完成后自动把文字输入到当前前台应用的插入点；macOS 需要辅助功能权限，Windows 无需额外权限">
+            <input type="checkbox" id="autoType" />
+            <span class="slider"></span>
+            <span class="switch-label">写入光标</span>
           </label>
           <label class="switch" title="转写完成后自动朗读播放">
             <input type="checkbox" id="autoPlay" />

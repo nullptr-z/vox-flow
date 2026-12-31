@@ -168,7 +168,7 @@ function renderHotwordPacks() {
 const MODEL_GROUP_META = {
   语音转写: {
     title: "语音转写（说话 → 文字）",
-    desc: "SenseVoice 适合中文通用转写；Whisper 支持自定义热词引导，专名场景可优先试用。点「使用」直接切换，未下载的模型可点「下载并使用」。",
+    desc: "SenseVoice 适合中文通用转写；Paraformer-zh 速度快、支持方言；Whisper 支持自定义热词引导，专名场景可优先试用。点「使用」直接切换，未下载的模型可点「下载并使用」。",
   },
   音色克隆: {
     title: "音色克隆（文字 → 我的声音）",
@@ -244,7 +244,7 @@ function updateModelBadge() {
 }
 
 function modelActionKind(f) {
-  if ((f.id || "").startsWith("whisper:") || f.id === "sensevoice") return "stt";
+  if ((f.id || "").startsWith("whisper:") || f.id === "sensevoice" || f.id === "paraformer" || f.id === "qwen3_asr") return "stt";
   if (f.id === "qwen3tts" || f.id === "zipvoice") return "clone";
   if (f.id === "zh_lm") return "zh_lm";
   return "other";
@@ -258,6 +258,12 @@ async function activateModel(f) {
     if (f.id === "sensevoice") {
       patch = { stt_engine: "sensevoice" };
       label = "SenseVoice 中文转写";
+    } else if (f.id === "paraformer") {
+      patch = { stt_engine: "paraformer" };
+      label = "Paraformer-zh 中文转写";
+    } else if (f.id === "qwen3_asr") {
+      patch = { stt_engine: "qwen3_asr" };
+      label = "Qwen3-ASR 多语言转写";
     } else {
       patch = {
         stt_engine: "whisper",

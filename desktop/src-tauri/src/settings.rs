@@ -20,11 +20,10 @@ pub struct Settings {
     pub send_hotkey: String,
     /// Recognition / TTS language: "zh" (default) or "en".
     pub language: String,
-    /// Selected Whisper ggml model key: "medium" (default), "large-v3-turbo"
-    /// or "large-v3" (see `models::WHISPER_MODELS`).
+    /// Selected Whisper ggml model key (see `models::WHISPER_MODELS`).
     pub whisper_model: String,
-    /// Speech-to-text engine: "sensevoice" (default, Chinese-focused) or
-    /// "whisper" (multilingual).
+    /// Speech-to-text engine: "sensevoice" (default, Chinese-focused),
+    /// "paraformer" (Chinese-focused) or "whisper" (multilingual).
     pub stt_engine: String,
     /// Conservative Chinese homophone typo correction after Whisper transcription.
     pub zh_correct: bool,
@@ -49,6 +48,8 @@ pub struct Settings {
     /// device instead of the microphone.
     pub listen_output: bool,
     pub auto_copy: bool,
+    /// Type finished transcriptions into the focused application's caret.
+    pub auto_type: bool,
     pub auto_play: bool,
     /// When enabled, transcription automatically sends the speech to `send_device`.
     pub auto_send: bool,
@@ -109,6 +110,7 @@ impl Default for Settings {
             mode: "hold".to_string(),
             listen_output: false,
             auto_copy: true,
+            auto_type: false,
             auto_play: false,
             auto_send: false,
             output_device: String::new(),
@@ -144,7 +146,10 @@ impl Settings {
         if crate::models::whisper_spec(&self.whisper_model).is_none() {
             self.whisper_model = "medium".to_string();
         }
-        if self.stt_engine != "whisper" && self.stt_engine != "sensevoice" {
+        if !matches!(
+            self.stt_engine.as_str(),
+            "whisper" | "sensevoice" | "paraformer" | "qwen3_asr"
+        ) {
             self.stt_engine = "sensevoice".to_string();
         }
         self.voice = self.voice.trim().to_string();
@@ -259,7 +264,7 @@ pub fn snapshot(app: &AppHandle) -> Settings {
     load(app)
 }
 
-/// Currently selected Whisper model key ("medium", "large-v3-turbo", "large-v3").
+/// Currently selected Whisper model key.
 pub fn whisper_model(app: &AppHandle) -> String {
     use crate::state::AppState;
     if let Some(state) = app.try_state::<AppState>() {
@@ -270,7 +275,8 @@ pub fn whisper_model(app: &AppHandle) -> String {
     load(app).whisper_model
 }
 
-/// Currently selected speech-to-text engine ("whisper" or "sensevoice").
+/// Currently selected speech-to-text engine ("whisper", "sensevoice" or
+/// "paraformer").
 pub fn stt_engine(app: &AppHandle) -> String {
     use crate::state::AppState;
     if let Some(state) = app.try_state::<AppState>() {

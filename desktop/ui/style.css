@@ -825,9 +825,11 @@ textarea::placeholder {
 }
 
 .toggles {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
   align-items: center;
-  gap: 7px;
+  gap: 6px 10px;
+  flex-shrink: 0;
 }
 
 .switch {

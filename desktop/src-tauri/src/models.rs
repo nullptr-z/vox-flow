@@ -25,24 +25,14 @@ pub struct WhisperModelSpec {
 
 /// Selectable Whisper ggml models. All use the same whisper.cpp loader, so
 /// switching models needs no inference-code changes.
-pub const WHISPER_MODELS: &[WhisperModelSpec] = &[
-    WhisperModelSpec {
-        key: "medium",
-        file: "ggml-medium-q5_0.bin",
-        label: "Whisper 语音转写 · Medium（均衡）",
-        note: "ggml-medium-q5_0 · 约 514MB · 多语言，速度与精度均衡",
-        size: 539_212_467,
-        sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
-    },
-    WhisperModelSpec {
-        key: "large-v3-turbo",
-        file: "ggml-large-v3-turbo-q5_0.bin",
-        label: "Whisper 语音转写 · Large v3 Turbo（更准）",
-        note: "ggml-large-v3-turbo-q5_0 · 约 547MB · 多语言，识别更准，可随时切换",
-        size: 574_041_195,
-        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-    },
-];
+pub const WHISPER_MODELS: &[WhisperModelSpec] = &[WhisperModelSpec {
+    key: "medium",
+    file: "ggml-medium-q5_0.bin",
+    label: "Whisper 语音转写 · Medium（均衡）",
+    note: "ggml-medium-q5_0 · 约 514MB · 多语言，速度与精度均衡",
+    size: 539_212_467,
+    sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f",
+}];
 
 pub fn whisper_spec(key: &str) -> Option<&'static WhisperModelSpec> {
     WHISPER_MODELS.iter().find(|m| m.key == key)
@@ -106,6 +96,29 @@ const SENSEVOICE_URLS: &[&str] = &[
     "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/",
 ];
 const SENSEVOICE_TOTAL_DOWNLOAD: u64 = SENSEVOICE_MODEL_SIZE + SENSEVOICE_TOKENS_SIZE;
+
+const PARAFORMER_MODEL_SIZE: u64 = 227_330_205;
+const PARAFORMER_MODEL_SHA256: &str =
+    "90bc03034ae1bef9575f8cc798cd1519c8be8aa9e8b458a033e32017ff4d584c";
+const PARAFORMER_TOKENS_SIZE: u64 = 75_354;
+const PARAFORMER_TOKENS_SHA256: &str =
+    "6c0e3b35cece259829e6cb5b8d90d13db88f61ea3a2953d11898e4b2bfd7a2e2";
+const PARAFORMER_URLS: &[&str] = &[
+    "https://hf-mirror.com/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/resolve/main/",
+    "https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2024-03-09/resolve/main/",
+];
+const PARAFORMER_TOTAL_DOWNLOAD: u64 = PARAFORMER_MODEL_SIZE + PARAFORMER_TOKENS_SIZE;
+
+const PUNCTUATION_MODEL_SIZE: u64 = 75_519_198;
+const PUNCTUATION_MODEL_SHA256: &str =
+    "65a3fb9f5ad7bfb96bf69e0dc4481df97f6ee60513c1d94ce981ba6effd524b1";
+const PUNCTUATION_URLS: &[&str] = &[
+    "https://hf-mirror.com/ranger810/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/resolve/main/",
+    "https://huggingface.co/ranger810/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/resolve/main/",
+];
+const PUNCTUATION_TOTAL_DOWNLOAD: u64 = PUNCTUATION_MODEL_SIZE;
+const PARAFORMER_BUNDLE_TOTAL_DOWNLOAD: u64 =
+    PARAFORMER_TOTAL_DOWNLOAD + PUNCTUATION_TOTAL_DOWNLOAD;
 
 const ZH_LM_MODEL_SIZE: u64 = 103_551_774;
 const ZH_LM_MODEL_SHA256: &str = "231bfd71483eaa0485aa8142f086f6d5bd1fe53a7e36395d05d88893a1b9642a";
@@ -180,7 +193,7 @@ pub fn models_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn app_models_dir(app: &AppHandle) -> Option<PathBuf> {
+pub(crate) fn app_models_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("models"))
 }
 
@@ -256,6 +269,83 @@ pub fn find_sensevoice(app: &AppHandle) -> Option<PathBuf> {
     }
     candidates.push(crate::state::repo_root().join("models").join("sensevoice"));
     candidates.into_iter().find(|d| sensevoice_dir_valid(d))
+}
+
+fn punctuation_dir_valid(dir: &Path) -> bool {
+    crate::punctuation::MODEL_FILES
+        .iter()
+        .all(|f| dir.join(f).is_file())
+}
+
+/// Locate the downloaded CT-Transformer punctuation model directory.
+pub fn find_punctuation(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("VOX_FLOW_PUNCTUATION_DIR") {
+        let dir = PathBuf::from(dir);
+        if punctuation_dir_valid(&dir) {
+            return Some(dir);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("punctuation-zh-en"));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join("punctuation-zh-en"));
+        candidates.push(dir.join("punctuation-zh-en"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("punctuation-zh-en"));
+            candidates.push(dir.join("punctuation-zh-en"));
+        }
+    }
+    candidates.push(
+        crate::state::repo_root()
+            .join("models")
+            .join("punctuation-zh-en"),
+    );
+    candidates.into_iter().find(|d| punctuation_dir_valid(d))
+}
+
+fn paraformer_dir_valid(dir: &Path) -> bool {
+    crate::paraformer::MODEL_FILES
+        .iter()
+        .all(|f| dir.join(f).is_file())
+}
+
+/// Locate the downloaded Paraformer-zh ONNX model directory.
+pub fn find_paraformer(app: &AppHandle) -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("VOX_FLOW_PARAFORMER_DIR") {
+        let dir = PathBuf::from(dir);
+        if paraformer_dir_valid(&dir) {
+            return Some(dir);
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = app_models_dir(app) {
+        candidates.push(dir.join("paraformer-zh"));
+    }
+    if let Ok(dir) = app.path().resource_dir() {
+        candidates.push(dir.join("models").join("paraformer-zh"));
+        candidates.push(dir.join("paraformer-zh"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("paraformer-zh"));
+            candidates.push(dir.join("paraformer-zh"));
+        }
+    }
+    candidates.push(
+        crate::state::repo_root()
+            .join("models")
+            .join("paraformer-zh"),
+    );
+    candidates.into_iter().find(|d| paraformer_dir_valid(d))
+}
+
+/// Locate the downloaded Qwen3-ASR ONNX model directory.
+pub fn find_qwen3_asr(app: &AppHandle) -> Option<PathBuf> {
+    crate::qwen3_asr_store::find(app)
 }
 
 /// Locate a downloaded hotword lexicon file (e.g. `wow.txt`) under
@@ -372,6 +462,9 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
     let settings = crate::settings::snapshot(app);
     let qwen_selected = settings.clone_engine != "zipvoice";
     let sensevoice_selected = settings.stt_engine == "sensevoice";
+    let paraformer_selected = settings.stt_engine == "paraformer";
+    let qwen3_asr_selected = settings.stt_engine == "qwen3_asr";
+    let whisper_selected = settings.stt_engine == "whisper";
     let selected_whisper = settings.whisper_model.as_str();
     let zh_lm_installed = find_zh_lm(app).is_some();
     let mut out = Vec::new();
@@ -381,10 +474,10 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
             label: spec.label.to_string(),
             note: spec.note.to_string(),
             group: "语音转写".to_string(),
-            required: !sensevoice_selected && spec.key == selected_whisper,
+            required: whisper_selected && spec.key == selected_whisper,
             default_download: false,
             installed: find_whisper_file(app, spec.file).is_some(),
-            active: !sensevoice_selected && spec.key == selected_whisper,
+            active: whisper_selected && spec.key == selected_whisper,
         });
     }
     out.push(ModelFileInfo {
@@ -396,6 +489,26 @@ pub fn list(app: &AppHandle) -> Vec<ModelFileInfo> {
         default_download: true,
         installed: find_sensevoice(app).is_some(),
         active: sensevoice_selected,
+    });
+    out.push(ModelFileInfo {
+        id: "paraformer".to_string(),
+        label: "Paraformer-zh 中文语音转写".to_string(),
+        note: "约 289MB · 含标点恢复模型；自动补标点、转换数字，支持普通话与多种方言".to_string(),
+        group: "语音转写".to_string(),
+        required: paraformer_selected,
+        default_download: false,
+        installed: find_paraformer(app).is_some() && find_punctuation(app).is_some(),
+        active: paraformer_selected,
+    });
+    out.push(ModelFileInfo {
+        id: "qwen3_asr".to_string(),
+        label: "Qwen3-ASR 多语言语音转写".to_string(),
+        note: "约 838MB · 多语言与中文方言，原生标点；支持自定义热词提示".to_string(),
+        group: "语音转写".to_string(),
+        required: qwen3_asr_selected,
+        default_download: false,
+        installed: find_qwen3_asr(app).is_some(),
+        active: qwen3_asr_selected,
     });
     out.push(ModelFileInfo {
         id: "zh_lm".to_string(),
@@ -615,7 +728,7 @@ pub(crate) fn curl_download(
     Ok(())
 }
 
-fn download_from_mirrors(
+pub(crate) fn download_from_mirrors(
     app: &AppHandle,
     id: &str,
     urls: &[String],
@@ -636,7 +749,7 @@ fn download_from_mirrors(
     Err(last_err)
 }
 
-fn verify_file(
+pub(crate) fn verify_file(
     path: &Path,
     expected_size: u64,
     expected_sha: &str,
@@ -694,7 +807,7 @@ fn download_whisper(app: &AppHandle, spec: &WhisperModelSpec) -> Result<(), Stri
     Ok(())
 }
 
-fn tar_command() -> Command {
+pub(crate) fn tar_command() -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1010,6 +1123,123 @@ fn download_sensevoice(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn download_paraformer(app: &AppHandle) -> Result<(), String> {
+    let dir = models_dir(app)?.join("paraformer-zh");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
+    let id = "paraformer";
+    let total = PARAFORMER_BUNDLE_TOTAL_DOWNLOAD;
+    emit_progress(
+        app,
+        id,
+        "start",
+        0,
+        "正在下载 Paraformer-zh 中文识别与标点模型（约 289MB）…",
+    );
+    let parts: [(&str, u64, &str); 2] = [
+        (
+            crate::paraformer::MODEL_FILE,
+            PARAFORMER_MODEL_SIZE,
+            PARAFORMER_MODEL_SHA256,
+        ),
+        (
+            crate::paraformer::TOKENS_FILE,
+            PARAFORMER_TOKENS_SIZE,
+            PARAFORMER_TOKENS_SHA256,
+        ),
+    ];
+    let mut done_before = 0u64;
+    for (index, (name, size, sha)) in parts.iter().enumerate() {
+        let dest = dir.join(name);
+        if verify_file(&dest, *size, sha, name).is_ok() {
+            done_before += *size;
+            continue;
+        }
+        let tmp = dir.join(format!("{name}.part"));
+        let urls: Vec<String> = PARAFORMER_URLS
+            .iter()
+            .map(|base| format!("{base}{name}"))
+            .collect();
+        download_from_mirrors(app, id, &urls, &tmp, done_before, total, name)?;
+        let check_percent = if index == 0 { 99 } else { 100 };
+        emit_progress(
+            app,
+            id,
+            "progress",
+            check_percent,
+            &format!("正在校验 {name}…"),
+        );
+        if let Err(e) = verify_file(&tmp, *size, sha, name) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if dest.exists() {
+            let _ = std::fs::remove_file(&dest);
+        }
+        std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
+        done_before += *size;
+    }
+    download_punctuation_file(app, id, done_before, total)?;
+    emit_progress(
+        app,
+        id,
+        "done",
+        100,
+        "Paraformer-zh 模型已安装（含自动标点）",
+    );
+    Ok(())
+}
+
+fn download_punctuation_file(
+    app: &AppHandle,
+    id: &str,
+    done_before: u64,
+    total: u64,
+) -> Result<(), String> {
+    let dir = models_dir(app)?.join("punctuation-zh-en");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
+    let name = crate::punctuation::MODEL_FILE;
+    let dest = dir.join(name);
+    if verify_file(
+        &dest,
+        PUNCTUATION_MODEL_SIZE,
+        PUNCTUATION_MODEL_SHA256,
+        name,
+    )
+    .is_ok()
+    {
+        return Ok(());
+    }
+    emit_progress(
+        app,
+        id,
+        "start",
+        ((done_before as f64 / total as f64) * 100.0) as u32,
+        "正在下载中文标点恢复模型（约 72MB）…",
+    );
+    let tmp = dir.join(format!("{name}.part"));
+    let urls: Vec<String> = PUNCTUATION_URLS
+        .iter()
+        .map(|base| format!("{base}{name}"))
+        .collect();
+    download_from_mirrors(app, id, &urls, &tmp, done_before, total, name)?;
+    emit_progress(app, id, "progress", 99, "正在校验中文标点模型…");
+    if let Err(e) = verify_file(&tmp, PUNCTUATION_MODEL_SIZE, PUNCTUATION_MODEL_SHA256, name) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if dest.exists() {
+        let _ = std::fs::remove_file(&dest);
+    }
+    std::fs::rename(&tmp, &dest).map_err(|e| format!("保存模型失败: {e}"))?;
+    Ok(())
+}
+
+fn download_punctuation(app: &AppHandle) -> Result<(), String> {
+    download_punctuation_file(app, "punctuation", 0, PUNCTUATION_TOTAL_DOWNLOAD)?;
+    emit_progress(app, "punctuation", "done", 100, "中文标点模型已安装");
+    Ok(())
+}
+
 fn download_zh_lm(app: &AppHandle) -> Result<(), String> {
     let dir = models_dir(app)?.join("zh-lm");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
@@ -1125,6 +1355,15 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     }
     if id == "sensevoice" {
         return download_sensevoice(app);
+    }
+    if id == "paraformer" {
+        return download_paraformer(app);
+    }
+    if id == "qwen3_asr" {
+        return crate::qwen3_asr_store::download(app);
+    }
+    if id == "punctuation" {
+        return download_punctuation(app);
     }
     if id == "zh_lm" {
         return download_zh_lm(app);

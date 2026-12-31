@@ -55,6 +55,9 @@ pub struct AppState {
     pub(crate) mobile: Mutex<Option<crate::mobile::MobileServer>>,
     pub(crate) model: Mutex<Option<CachedModel>>,
     pub(crate) sensevoice_engine: Mutex<Option<(PathBuf, crate::sensevoice::Engine)>>,
+    pub(crate) paraformer_engine: Mutex<Option<(PathBuf, crate::paraformer::Engine)>>,
+    pub(crate) qwen3_asr_engine: Mutex<Option<(PathBuf, crate::qwen3_asr::Engine)>>,
+    pub(crate) punctuation_engine: Mutex<Option<(PathBuf, crate::punctuation::Engine)>>,
     pub(crate) zh_lm_engine: Mutex<Option<(PathBuf, crate::zh_lm::Engine)>>,
     pub(crate) recent_terms: Mutex<crate::recent::RecentTerms>,
     pub(crate) zipvoice_engine: Mutex<Option<(PathBuf, crate::zipvoice::Engine)>>,
@@ -82,6 +85,9 @@ impl Default for AppState {
             mobile: Mutex::new(None),
             model: Mutex::new(None),
             sensevoice_engine: Mutex::new(None),
+            paraformer_engine: Mutex::new(None),
+            qwen3_asr_engine: Mutex::new(None),
+            punctuation_engine: Mutex::new(None),
             zh_lm_engine: Mutex::new(None),
             recent_terms: Mutex::new(crate::recent::RecentTerms::default()),
             zipvoice_engine: Mutex::new(None),
@@ -233,15 +239,32 @@ pub(crate) fn settle_status(app: &AppHandle, expected: &str) {
 
 /// Check that a usable STT model is installed for the selected engine.
 pub(crate) fn ensure_stt_model(app: &AppHandle) -> Result<(), String> {
-    if crate::settings::stt_engine(app) == "sensevoice" {
-        crate::models::find_sensevoice(app)
+    match crate::settings::stt_engine(app).as_str() {
+        "sensevoice" => crate::models::find_sensevoice(app)
             .map(|_| ())
             .ok_or_else(|| {
                 "找不到 SenseVoice 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载"
                     .to_string()
-            })
-    } else {
-        find_model(app).map(|_| ())
+            }),
+        "paraformer" => {
+            let model_ok = crate::models::find_paraformer(app).is_some();
+            let punctuation_ok = crate::models::find_punctuation(app).is_some();
+            if model_ok && punctuation_ok {
+                Ok(())
+            } else {
+                Err(
+                    "找不到 Paraformer-zh 中文识别或标点恢复模型，请在「设置 → 模型与语音 → 模型文件」中下载完整模型"
+                        .to_string(),
+                )
+            }
+        }
+        "qwen3_asr" => crate::models::find_qwen3_asr(app)
+            .map(|_| ())
+            .ok_or_else(|| {
+                "找不到 Qwen3-ASR 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载"
+                    .to_string()
+            }),
+        _ => find_model(app).map(|_| ()),
     }
 }
 
@@ -267,6 +290,83 @@ fn with_sensevoice_engine<T>(
         *guard = Some((dir.clone(), loaded));
     }
     let (_, engine) = guard.as_mut().ok_or_else(|| "模型加载失败".to_string())?;
+    f(engine)
+}
+
+/// Run `f` with the cached Paraformer ONNX engine (loaded on first use).
+fn with_paraformer_engine<T>(
+    app: &AppHandle,
+    state: &AppState,
+    f: impl FnOnce(&mut crate::paraformer::Engine) -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = crate::models::find_paraformer(app).ok_or_else(|| {
+        "找不到 Paraformer 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载".to_string()
+    })?;
+    let mut guard = state
+        .paraformer_engine
+        .lock()
+        .map_err(|_| "模型状态异常".to_string())?;
+    let need_load = match guard.as_ref() {
+        Some((cached_dir, _)) => cached_dir != &dir,
+        None => true,
+    };
+    if need_load {
+        let loaded = crate::paraformer::Engine::load(&dir)?;
+        *guard = Some((dir.clone(), loaded));
+    }
+    let (_, engine) = guard.as_mut().ok_or_else(|| "模型加载失败".to_string())?;
+    f(engine)
+}
+
+/// Run `f` with the cached Qwen3-ASR engine (loaded on first use).
+fn with_qwen3_asr_engine<T>(
+    app: &AppHandle,
+    state: &AppState,
+    f: impl FnOnce(&crate::qwen3_asr::Engine) -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = crate::models::find_qwen3_asr(app).ok_or_else(|| {
+        "找不到 Qwen3-ASR 语音识别模型，请在「设置 → 模型与语音 → 模型文件」中下载".to_string()
+    })?;
+    let mut guard = state
+        .qwen3_asr_engine
+        .lock()
+        .map_err(|_| "模型状态异常".to_string())?;
+    let need_load = match guard.as_ref() {
+        Some((cached_dir, _)) => cached_dir != &dir,
+        None => true,
+    };
+    if need_load {
+        let loaded = crate::qwen3_asr::Engine::load(&dir)?;
+        *guard = Some((dir.clone(), loaded));
+    }
+    let (_, engine) = guard.as_mut().ok_or_else(|| "模型加载失败".to_string())?;
+    f(engine)
+}
+
+/// Run `f` with the cached Chinese punctuation ONNX engine (loaded on first use).
+fn with_punctuation_engine<T>(
+    app: &AppHandle,
+    state: &AppState,
+    f: impl FnOnce(&mut crate::punctuation::Engine) -> Result<T, String>,
+) -> Result<T, String> {
+    let dir = crate::models::find_punctuation(app).ok_or_else(|| {
+        "找不到中文标点模型，请在「设置 → 模型与语音 → 模型文件」中下载".to_string()
+    })?;
+    let mut guard = state
+        .punctuation_engine
+        .lock()
+        .map_err(|_| "标点模型状态异常".to_string())?;
+    let need_load = match guard.as_ref() {
+        Some((cached_dir, _)) => cached_dir != &dir,
+        None => true,
+    };
+    if need_load {
+        let loaded = crate::punctuation::Engine::load(&dir)?;
+        *guard = Some((dir.clone(), loaded));
+    }
+    let (_, engine) = guard
+        .as_mut()
+        .ok_or_else(|| "标点模型加载失败".to_string())?;
     f(engine)
 }
 
@@ -308,8 +408,9 @@ fn apply_correction(
     tr: &mut Transcription,
     glossary: &crate::correct::Glossary,
     recent: &[String],
+    source_text: &str,
 ) {
-    if tr.language.split(['-', '_']).next().unwrap_or("") != "zh" || tr.raw_text.is_empty() {
+    if tr.language.split(['-', '_']).next().unwrap_or("") != "zh" || source_text.is_empty() {
         return;
     }
     let (typo_fixes, model_enabled) = state
@@ -317,7 +418,7 @@ fn apply_correction(
         .lock()
         .map(|s| (s.zh_correct, s.zh_lm_correct))
         .unwrap_or((true, true));
-    let simplified = character_converter::traditional_to_simplified(&tr.raw_text).into_owned();
+    let simplified = character_converter::traditional_to_simplified(source_text).into_owned();
     let asr_text = tr.raw_text.clone();
     let started = std::time::Instant::now();
     let cancel = state.transcribe_cancel.clone();
@@ -396,8 +497,8 @@ pub(crate) fn transcribe_cached(
         })
         .unwrap_or((String::new(), Vec::new(), Vec::new(), false));
     let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
-    let mut result = if stt_engine == "sensevoice" {
-        with_sensevoice_engine(app, state, |engine| {
+    let mut result = match stt_engine.as_str() {
+        "sensevoice" => with_sensevoice_engine(app, state, |engine| {
             crate::sensevoice::transcribe_samples(
                 engine,
                 mono,
@@ -406,38 +507,67 @@ pub(crate) fn transcribe_cached(
                 duration,
                 Some(state.transcribe_cancel.clone()),
             )
-        })
-    } else {
-        let model_path = find_model(app)?;
-        let ctx = {
-            let mut guard = state.model.lock().map_err(|_| "模型状态异常".to_string())?;
-            let need_load = match guard.as_ref() {
-                Some(cached) => cached.path != model_path,
-                None => true,
+        }),
+        "paraformer" => with_paraformer_engine(app, state, |engine| {
+            crate::paraformer::transcribe_samples(
+                engine,
+                mono,
+                sample_rate,
+                language,
+                duration,
+                Some(state.transcribe_cancel.clone()),
+            )
+        }),
+        "qwen3_asr" => with_qwen3_asr_engine(app, state, |engine| {
+            crate::qwen3_asr::transcribe_samples(
+                engine,
+                mono,
+                sample_rate,
+                language,
+                duration,
+                &hotwords.prompt_terms,
+                Some(state.transcribe_cancel.clone()),
+            )
+        }),
+        _ => {
+            let model_path = find_model(app)?;
+            let ctx = {
+                let mut guard = state.model.lock().map_err(|_| "模型状态异常".to_string())?;
+                let need_load = match guard.as_ref() {
+                    Some(cached) => cached.path != model_path,
+                    None => true,
+                };
+                if need_load {
+                    let loaded = crate::stt::load_context(&model_path)?;
+                    *guard = Some(CachedModel {
+                        path: model_path.clone(),
+                        ctx: Arc::new(loaded),
+                    });
+                }
+                guard
+                    .as_ref()
+                    .map(|c| c.ctx.clone())
+                    .ok_or_else(|| "模型加载失败".to_string())?
             };
-            if need_load {
-                let loaded = crate::stt::load_context(&model_path)?;
-                *guard = Some(CachedModel {
-                    path: model_path.clone(),
-                    ctx: Arc::new(loaded),
-                });
-            }
-            guard
-                .as_ref()
-                .map(|c| c.ctx.clone())
-                .ok_or_else(|| "模型加载失败".to_string())?
-        };
-        crate::stt::transcribe_with_ctx(
-            &ctx,
-            mono,
-            sample_rate,
-            language,
-            duration,
-            &hotwords,
-            Some(state.transcribe_cancel.clone()),
-        )
+            crate::stt::transcribe_with_ctx(
+                &ctx,
+                mono,
+                sample_rate,
+                language,
+                duration,
+                &hotwords,
+                Some(state.transcribe_cancel.clone()),
+            )
+        }
     };
-    finish_transcription(app, state, &mut result, &hotwords.glossary, recent_enabled);
+    finish_transcription(
+        app,
+        state,
+        &mut result,
+        &hotwords.glossary,
+        recent_enabled,
+        &stt_engine,
+    );
     result
 }
 
@@ -447,6 +577,7 @@ fn finish_transcription(
     result: &mut Result<Transcription, String>,
     glossary: &crate::correct::Glossary,
     recent_enabled: bool,
+    stt_engine: &str,
 ) {
     let Ok(tr) = result.as_mut() else { return };
     let recent = if recent_enabled {
@@ -458,7 +589,42 @@ fn finish_transcription(
     } else {
         Vec::new()
     };
-    apply_correction(app, state, tr, glossary, &recent);
+    let is_chinese = tr.language.split(['-', '_']).next().unwrap_or("") == "zh";
+    let source_text = match stt_engine {
+        "paraformer" if is_chinese && !tr.raw_text.is_empty() => {
+            let started = std::time::Instant::now();
+            let normalized = crate::itn::normalize(&tr.raw_text);
+            let punctuated = if crate::models::find_punctuation(app).is_some() {
+                match with_punctuation_engine(app, state, |engine| engine.punctuate(&normalized)) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        crate::diag::log(&format!("punctuation skipped: {e}"));
+                        normalized.clone()
+                    }
+                }
+            } else {
+                crate::diag::log("punctuation skipped: model not installed");
+                normalized.clone()
+            };
+            crate::diag::log(&format!(
+                "itn+punctuation ({:.2}s): {} -> {}",
+                started.elapsed().as_secs_f32(),
+                tr.raw_text,
+                punctuated
+            ));
+            punctuated
+        }
+        // Qwen3-ASR has native punctuation; only normalize clear Chinese numbers.
+        "qwen3_asr" if is_chinese && !tr.raw_text.is_empty() => {
+            let normalized = crate::itn::normalize(&tr.raw_text);
+            if normalized != tr.raw_text {
+                crate::diag::log(&format!("qwen3-asr itn: {} -> {}", tr.raw_text, normalized));
+            }
+            normalized
+        }
+        _ => tr.raw_text.clone(),
+    };
+    apply_correction(app, state, tr, glossary, &recent, &source_text);
     if recent_enabled {
         if let Ok(mut recent) = state.recent_terms.lock() {
             recent.observe_text(glossary, &tr.raw_text);
@@ -487,26 +653,51 @@ pub(crate) fn transcribe_audio_file(
         .unwrap_or((String::new(), Vec::new(), Vec::new(), false));
     let hotwords = crate::hotwords::resolve(app, &hotword_packs, &custom_hotwords);
     state.transcribe_cancel.store(false, Ordering::Relaxed);
-    let mut result = if stt_engine == "sensevoice" {
-        with_sensevoice_engine(app, state, |engine| {
+    let mut result = match stt_engine.as_str() {
+        "sensevoice" => with_sensevoice_engine(app, state, |engine| {
             crate::sensevoice::transcribe_file(
                 engine,
                 audio_path,
                 language,
                 Some(state.transcribe_cancel.clone()),
             )
-        })
-    } else {
-        let model = find_model(app)?;
-        crate::stt::transcribe_file(
-            &model,
-            audio_path,
-            language,
-            &hotwords,
-            Some(state.transcribe_cancel.clone()),
-        )
+        }),
+        "paraformer" => with_paraformer_engine(app, state, |engine| {
+            crate::paraformer::transcribe_file(
+                engine,
+                audio_path,
+                language,
+                Some(state.transcribe_cancel.clone()),
+            )
+        }),
+        "qwen3_asr" => with_qwen3_asr_engine(app, state, |engine| {
+            crate::qwen3_asr::transcribe_file(
+                engine,
+                audio_path,
+                language,
+                &hotwords.prompt_terms,
+                Some(state.transcribe_cancel.clone()),
+            )
+        }),
+        _ => {
+            let model = find_model(app)?;
+            crate::stt::transcribe_file(
+                &model,
+                audio_path,
+                language,
+                &hotwords,
+                Some(state.transcribe_cancel.clone()),
+            )
+        }
     };
-    finish_transcription(app, state, &mut result, &hotwords.glossary, recent_enabled);
+    finish_transcription(
+        app,
+        state,
+        &mut result,
+        &hotwords.glossary,
+        recent_enabled,
+        &stt_engine,
+    );
     result
 }
 
