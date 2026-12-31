@@ -27,6 +27,7 @@ const state = {
     auto_play: false,
     auto_send: false,
     output_device: "",
+    playback_volume: 1,
     send_device: "",
     floating: true,
     proxy_port: "",
@@ -171,6 +172,14 @@ function renderSettings() {
   }
   $("autoPlay").checked = s.auto_play;
   if ($("autoSend")) $("autoSend").checked = s.auto_send;
+  const rawVolume = Number(s.playback_volume);
+  const playbackVolume = Number.isFinite(rawVolume)
+    ? Math.min(1, Math.max(0, rawVolume))
+    : 1;
+  if ($("playbackVolume")) $("playbackVolume").value = playbackVolume.toFixed(2);
+  if ($("playbackVolumeValue")) {
+    $("playbackVolumeValue").textContent = `${Math.round(playbackVolume * 100)}%`;
+  }
   updateOutputInfo();
   $("floatingToggle").checked = s.floating;
   if ($("mobileMic")) $("mobileMic").checked = Boolean(s.mobile_mic);

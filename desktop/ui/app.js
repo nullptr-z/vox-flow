@@ -1448,6 +1448,12 @@ async function init() {
     });
   };
   wireSlider(
+    "playbackVolume",
+    "playbackVolumeValue",
+    "playback_volume",
+    (v) => `${Math.round(v * 100)}%`
+  );
+  wireSlider(
     "zipvoiceSpeed",
     "zipvoiceSpeedValue",
     "zipvoice_speed",

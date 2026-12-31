@@ -277,6 +277,7 @@
                 <details class="advanced-settings">
                   <summary>热词与专名（可选）</summary>
                   <div class="modal-subtitle">热词场景（可多选，首次开启自动下载词库）</div>
+                  <div class="setting-note">场景词库只用于转写后的拼音纠错，不会干预语音识别；需要识别阶段引导时，请切换 Whisper 并添加自定义热词。</div>
                   <div id="hotwordPackList"></div>
                   <div class="setting-row">
                     <div class="setting-info">
@@ -326,10 +327,20 @@
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">
-                    <span class="setting-label">朗读播放设备</span>
+                    <span class="setting-label">输出设备</span>
                     <span class="setting-note">朗读和自动播放使用的输出设备；选「跟随系统默认」时跟着电脑「声音」设置里的默认输出设备走</span>
                   </div>
                   <select id="outputDevice" class="mini-select device-select" title="朗读使用的输出设备"></select>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-info">
+                    <span class="setting-label">播放音量</span>
+                    <span class="setting-note">控制朗读、自动播放、试听和手机监听的音量；不影响发送到通话设备</span>
+                  </div>
+                  <div class="setting-control">
+                    <input type="range" id="playbackVolume" class="speed-range" min="0" max="1" step="0.01" aria-label="播放音量" />
+                    <span id="playbackVolumeValue" class="speed-value">100%</span>
+                  </div>
                 </div>
                 <div class="setting-row">
                   <div class="setting-info">

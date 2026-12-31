@@ -168,7 +168,7 @@ function renderHotwordPacks() {
 const MODEL_GROUP_META = {
   语音转写: {
     title: "语音转写（说话 → 文字）",
-    desc: "中文推荐 SenseVoice；Whisper 适合英文和多语言。点「使用」直接切换，未下载的模型可点「下载并使用」。",
+    desc: "SenseVoice 适合中文通用转写；Whisper 支持自定义热词引导，专名场景可优先试用。点「使用」直接切换，未下载的模型可点「下载并使用」。",
   },
   音色克隆: {
     title: "音色克隆（文字 → 我的声音）",

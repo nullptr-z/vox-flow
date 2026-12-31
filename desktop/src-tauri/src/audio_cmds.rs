@@ -439,26 +439,31 @@ pub fn synthesize(
     })
 }
 
-/// Decide which output device to play on: the 发送 button / send hotkey
-/// (`force_mic`) targets `send_device`, 朗读 / auto-play targets
-/// `output_device`. An empty setting means follow the system default output.
-fn playback_device(state: &AppState, force_mic: bool) -> Result<Option<String>, String> {
+/// Decide which output device and gain to use: the 发送 button / send hotkey
+/// (`force_mic`) targets `send_device` at unity gain so call participants hear
+/// the same level as before. 朗读 / auto-play / previews target `output_device`
+/// with the user's local playback volume. An empty device means follow the
+/// system default output.
+fn playback_route(state: &AppState, force_mic: bool) -> Result<(Option<String>, f32), String> {
     let settings = state
         .settings
         .lock()
         .map(|s| s.clone())
         .unwrap_or_else(|_| Settings::default());
-    let device = if force_mic {
-        settings.send_device
+    let (device, volume) = if force_mic {
+        (settings.send_device, 1.0)
     } else {
-        settings.output_device
+        (settings.output_device, settings.playback_volume)
     };
     let device = device.trim().to_string();
-    Ok(if device.is_empty() {
-        None
-    } else {
-        Some(device)
-    })
+    Ok((
+        if device.is_empty() {
+            None
+        } else {
+            Some(device)
+        },
+        volume,
+    ))
 }
 
 /// Start a live playback stream at `src_rate` and let `produce` push chunks
@@ -474,10 +479,14 @@ fn run_stream(
     text: Option<&str>,
     produce: impl FnOnce(&mut dyn FnMut(&[f32]) -> bool, &Arc<AtomicBool>) -> Result<bool, String>,
 ) -> Result<(Vec<f32>, bool), String> {
-    let device = playback_device(state, force_mic)?;
+    let (device, volume) = playback_route(state, force_mic)?;
     stop_player(state);
-    let (player, sink) =
-        crate::player::play_stream(device.as_deref(), src_rate, playback_finished(app.clone()))?;
+    let (player, sink) = crate::player::play_stream(
+        device.as_deref(),
+        src_rate,
+        volume,
+        playback_finished(app.clone()),
+    )?;
     let stopped = sink.stopped_flag();
     if let Ok(mut guard) = state.player.lock() {
         *guard = Some(player);
@@ -533,10 +542,11 @@ pub(crate) fn play_audio_inner(
     text: Option<&str>,
 ) -> Result<(), String> {
     stop_player(state);
-    let device = playback_device(state, force_mic)?;
+    let (device, volume) = playback_route(state, force_mic)?;
     let player = crate::player::play_file(
         Path::new(path),
         device.as_deref(),
+        volume,
         playback_finished(app.clone()),
     )?;
     if let Ok(mut guard) = state.player.lock() {

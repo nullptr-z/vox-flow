@@ -851,7 +851,7 @@ kbd.capturing {
   font-size: 11px;
 }
 
-/* ZipVoice speaking speed slider */
+/* Range sliders in settings (playback volume, clone parameters) */
 .speed-range {
   width: 140px;
   accent-color: var(--accent);

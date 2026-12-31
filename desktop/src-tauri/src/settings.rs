@@ -54,6 +54,9 @@ pub struct Settings {
     pub auto_send: bool,
     /// Playback output device for 朗读 / auto-play; empty means follow the system default output.
     pub output_device: String,
+    /// Local playback gain for 朗读 / auto-play / previews, in the 0.0–1.0 range.
+    /// Does not affect audio sent to `send_device`.
+    pub playback_volume: f32,
     /// Output device for the 发送 button / send hotkey (e.g. a virtual sound card or
     /// headphones); empty means follow the system default output.
     pub send_device: String,
@@ -109,6 +112,7 @@ impl Default for Settings {
             auto_play: false,
             auto_send: false,
             output_device: String::new(),
+            playback_volume: 1.0,
             send_device: String::new(),
             floating: true,
             floating_center_x: None,
@@ -148,6 +152,10 @@ impl Settings {
             self.mode = "hold".to_string();
         }
         self.output_device = self.output_device.trim().to_string();
+        if !self.playback_volume.is_finite() {
+            self.playback_volume = 1.0;
+        }
+        self.playback_volume = self.playback_volume.clamp(0.0, 1.0);
         self.send_device = self.send_device.trim().to_string();
         self.proxy_port = self.proxy_port.trim().to_string();
         let mut packs: Vec<String> = Vec::new();

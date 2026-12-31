@@ -83,6 +83,8 @@ struct PlaybackState {
     samples: Vec<f32>,
     pos: usize,
     channels: usize,
+    /// Linear gain applied at the output; 1.0 leaves the source untouched.
+    volume: f32,
     /// No more samples will be appended; playback completes at the end of the
     /// buffer instead of waiting for more input.
     closed: bool,
@@ -142,15 +144,26 @@ fn resolve_output_device(host: &cpal::Host, name: Option<&str>) -> Result<cpal::
         .ok_or_else(|| "找不到音频输出设备".to_string())
 }
 
+fn sanitize_volume(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
 /// Play an audio file (wav, etc.) through `device` (or the default output when `None`).
-/// `on_finished` runs on the playback thread once playback stops or completes.
+/// `volume` is a linear gain in the 0.0–1.0 range. `on_finished` runs on the
+/// playback thread once playback stops or completes.
 pub fn play_file(
     path: &Path,
     device: Option<&str>,
+    volume: f32,
     on_finished: impl FnOnce() + Send + 'static,
 ) -> Result<Player, String> {
     let path = path.to_path_buf();
     let device = device.map(str::to_string);
+    let volume = sanitize_volume(volume);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
@@ -185,6 +198,7 @@ pub fn play_file(
                 samples,
                 pos: 0,
                 channels,
+                volume,
                 closed: true,
                 started: true,
                 env: 1.0,
@@ -253,13 +267,16 @@ pub fn play_file(
 /// chunks at `src_rate` into the returned [`StreamSink`]; they are resampled
 /// to the output device's rate and played as they arrive, so audio starts
 /// before the whole utterance has been synthesized.
-/// `on_finished` runs on the playback thread once playback completes or stops.
+/// `volume` is a linear gain in the 0.0–1.0 range. `on_finished` runs on the
+/// playback thread once playback completes or stops.
 pub fn play_stream(
     device: Option<&str>,
     src_rate: u32,
+    volume: f32,
     on_finished: impl FnOnce() + Send + 'static,
 ) -> Result<(Player, StreamSink), String> {
     let device = device.map(str::to_string);
+    let volume = sanitize_volume(volume);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     let (cmd_tx, cmd_rx) = mpsc::channel::<StreamCmd>();
@@ -282,6 +299,7 @@ pub fn play_stream(
                 samples: Vec::new(),
                 pos: 0,
                 channels,
+                volume,
                 closed: false,
                 started: false,
                 env: 0.0,
@@ -427,7 +445,7 @@ where
                         0.0
                     } else if pos < total {
                         st.env = (st.env + step).min(1.0);
-                        let v = st.samples[pos] * st.env;
+                        let v = st.samples[pos] * st.env * st.volume;
                         pos += 1;
                         st.last_out = v;
                         v

@@ -440,21 +440,21 @@ async fn monitor_start(
         );
     }
     let rate = query.rate.unwrap_or(48_000).clamp(8_000, 96_000);
-    let device = ctx
+    let (device, volume) = ctx
         .app
         .state::<AppState>()
         .settings
         .lock()
         .ok()
-        .map(|s| s.output_device.trim().to_string())
-        .unwrap_or_default();
+        .map(|s| (s.output_device.trim().to_string(), s.playback_volume))
+        .unwrap_or_else(|| (String::new(), 1.0));
     let result = tokio::task::spawn_blocking(move || -> Result<Monitor, String> {
         let dev = if device.is_empty() {
             None
         } else {
             Some(device.as_str())
         };
-        let (player, sink) = crate::player::play_stream(dev, rate, || {})?;
+        let (player, sink) = crate::player::play_stream(dev, rate, volume, || {})?;
         Ok(Monitor {
             _player: player,
             sink,
