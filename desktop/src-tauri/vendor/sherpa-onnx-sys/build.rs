@@ -397,11 +397,14 @@ fn archive_name(
         (LinkMode::Static, "macos", "aarch64") => {
             format!("sherpa-onnx-v{version}-osx-arm64-static-lib.tar.bz2")
         }
+        // Rust's MSVC target and whisper-rs-sys use the dynamic C runtime (/MD).
+        // Linking sherpa's /MT prebuilt here mixes libcpmt with msvcprt and fails
+        // with LNK2005/LNK2038.
         (LinkMode::Static, "windows", "x86_64") => {
-            format!("sherpa-onnx-v{version}-win-x64-static-MT-Release-lib.tar.bz2")
+            format!("sherpa-onnx-v{version}-win-x64-static-MD-Release-lib.tar.bz2")
         }
         (LinkMode::Static, "windows", "aarch64") => {
-            format!("sherpa-onnx-v{version}-win-arm64-static-MT-Release-lib.tar.bz2")
+            format!("sherpa-onnx-v{version}-win-arm64-static-MD-Release-lib.tar.bz2")
         }
         (LinkMode::Shared, "linux", "x86_64") => {
             format!("sherpa-onnx-v{version}-linux-x64-shared-lib.tar.bz2")
